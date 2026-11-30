@@ -13,12 +13,20 @@ public enum OverviewModel {
 
     /// Cards for one display: every workspace that has windows (plus the active one), in number
     /// order, then a "+" card for the first empty workspace.
-    /// `visible` = windows showing now (top-most first); `parked` = (id, workspace, z).
-    public static func cards(active: Int, visible: [UInt32], parked: [(id: UInt32, ws: Int, z: Int)]) -> [Card] {
+    /// `visible` = windows showing now (top-most first); `parked` = (id, workspace, z);
+    /// `fullScreen` = windows in macOS full screen with the workspace that owns them (listed
+    /// after that workspace's other windows, in id order).
+    public static func cards(active: Int, visible: [UInt32], parked: [(id: UInt32, ws: Int, z: Int)],
+                             fullScreen: [(id: UInt32, ws: Int)] = []) -> [Card] {
         var by: [Int: [(UInt32, Int)]] = [active: visible.enumerated().map { ($0.element, $0.offset) }]
-        for p in parked where p.ws != active { by[p.ws, default: []].append((p.id, p.z)) }
+        for p in parked where p.ws != active && p.ws >= 1 { by[p.ws, default: []].append((p.id, p.z)) }
+        var full: [Int: [UInt32]] = [:]
+        for f in fullScreen.sorted(by: { $0.id < $1.id }) where f.ws >= 1 {
+            full[f.ws, default: []].append(f.id)
+            if by[f.ws] == nil { by[f.ws] = [] }
+        }
         var out = by.keys.sorted().map { n -> Card in
-            let wins = n == active ? visible : by[n]!.sorted { $0.1 < $1.1 }.map(\.0)
+            let wins = (n == active ? visible : by[n]!.sorted { $0.1 < $1.1 }.map(\.0)) + (full[n] ?? [])
             return Card(workspace: n, isPlus: false, isActive: n == active, windows: wins)
         }
         if let free = (1...WorkspaceState.count).first(where: { by[$0] == nil }) {
@@ -61,7 +69,7 @@ public enum OverviewModel {
         public let maxRows: Int             // window rows that fit in a card
     }
 
-    /// Grid of cards (same proportions as the Hammerspoon overview): 4 columns on wide
+    /// Grid of cards (sized to fit the screen): 4 columns on wide
     /// displays, 3 otherwise; cards at most 460 pt tall; centred.
     public static func layout(cardCount n: Int, size: CGSize) -> Layout {
         let m: CGFloat = 44, gap: CGFloat = 22, top: CGFloat = 92, rowH: CGFloat = 40
@@ -105,5 +113,63 @@ public enum OverviewModel {
             else if dy < 0 && c - cols[s] >= 0 { c -= cols[s]; r = rows[s][c] }
         }
         return Selection(screen: s, card: c, row: r)
+    }
+}
+
+// MARK: Windows on no workspace card
+
+extension OverviewModel {
+    public struct OthersLayout: Sendable, Equatable {
+        public let strip: CGRect        // the strip's background (display coordinates, top-left origin)
+        public let tiles: [CGRect]      // one per window on this page, left to right, top to bottom
+        public let more: CGRect?        // the "More" slot (next page), when not every window fits
+        public let first: Int           // index of the first window on this page
+        public let page: Int, pages: Int
+        public let reserve: CGFloat     // height taken from the card grid: the strip and the gap above it
+    }
+
+    /// Lays out `count` windows in a strip along the bottom of a display of `size`: a label on
+    /// the left, then tiles in one row, or two when one isn't enough. When even two rows can't
+    /// hold them all, the last slot pages through the rest, so every window can be reached.
+    /// Nil when there's nothing to show (the grid then keeps the whole height).
+    public static func othersLayout(count: Int, size: CGSize, page: Int = 0) -> OthersLayout? {
+        guard count > 0 else { return nil }
+        let m: CGFloat = 44, label: CGFloat = 170, tileW: CGFloat = 220, tileH: CGFloat = 58, gap: CGFloat = 8, pad: CGFloat = 12
+        let width = max(0, size.width - 2 * m)
+        let perRow = max(1, Int((width - label - pad + gap) / (tileW + gap)))
+        let rows = count <= perRow ? 1 : 2
+        let slots = perRow * rows
+        let h = pad * 2 + CGFloat(rows) * tileH + CGFloat(rows - 1) * gap
+        let strip = CGRect(x: m, y: size.height - m - h, width: width, height: h)
+        let paged = count > slots && slots > 1
+        let perPage = paged ? slots - 1 : slots
+        let pages = paged ? (count + perPage - 1) / perPage : 1
+        let p = ((page % pages) + pages) % pages
+        let first = p * perPage
+        let shown = min(perPage, count - first)
+        func slot(_ i: Int) -> CGRect {
+            CGRect(x: strip.minX + label + CGFloat(i % perRow) * (tileW + gap),
+                   y: strip.minY + pad + CGFloat(i / perRow) * (tileH + gap), width: tileW, height: tileH)
+        }
+        return OthersLayout(strip: strip, tiles: (0..<shown).map(slot), more: paged ? slot(slots - 1) : nil,
+                            first: first, page: p, pages: pages, reserve: h + 22)
+    }
+}
+
+// MARK: Close buttons (×)
+
+extension OverviewModel {
+    /// The × on window row `row` (0-based) of a card at `card` (same coordinates as `card`):
+    /// at the row's right end, vertically centred.
+    public static func closeButton(row: Int, card: CGRect, layout: Layout) -> CGRect {
+        let rowY = card.minY + layout.rowsTop + CGFloat(row) * layout.rowHeight
+        let side: CGFloat = 22
+        return CGRect(x: card.maxX - 10 - 8 - side, y: rowY + (layout.rowHeight - 4 - side) / 2, width: side, height: side)
+    }
+
+    /// The × on a tile of the bottom panel: its top-right corner.
+    public static func closeButton(tile: CGRect) -> CGRect {
+        let side: CGFloat = 20
+        return CGRect(x: tile.maxX - side - 5, y: tile.minY + 5, width: side, height: side)
     }
 }

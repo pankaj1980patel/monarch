@@ -7,6 +7,10 @@ let monarchAgentLabel = "dev.monarch.Monarch.agent"
 /// Asks a running Monarch to quit so the agent-managed copy can take over.
 let monarchHandoverNote = Notification.Name("dev.monarch.Monarch.handover")
 
+// `monarch <command>` (this same binary, run with a command): talks to the running copy over
+// its socket and exits. Before everything else: it never starts an app or takes over.
+CommandClient.runIfRequested()
+
 // `Monarch --login-status`: prints whether the login agent is registered (for diagnostics).
 if CommandLine.arguments.contains("--login-status") {
     let names = [0: "notRegistered", 1: "enabled", 2: "requiresApproval", 3: "notFound"]
@@ -15,11 +19,11 @@ if CommandLine.arguments.contains("--login-status") {
     print("old login item: \(names[SMAppService.mainApp.status.rawValue] ?? "?")")
     exit(0)
 }
-// `Monarch --check-config`: validates config.json the way ⌃⌥⇧ R does; exit 1 if it has problems.
+// `Monarch --check-config`: validates config.jsonc the way ⌃⌥⇧ R does; exit 1 if it has problems.
 if CommandLine.arguments.contains("--check-config") {
     let (c, err) = ConfigurationStore.load()
     let problems = err.map { [$0] } ?? c.validate()
-    print(problems.isEmpty ? "config.json OK" : problems.map { "✕ " + $0 }.joined(separator: "\n"))
+    print(problems.isEmpty ? "config.jsonc OK" : problems.map { "✕ " + $0 }.joined(separator: "\n"))
     exit(problems.isEmpty ? 0 : 1)
 }
 // `Monarch --unregister-login`: removes the login agent (diagnostics / repair).
@@ -68,7 +72,7 @@ do {
     }
 }
 
-// `kill` / `pkill` (SIGTERM): quit normally, so ⌘Tab and Hammerspoon's keys are handed back
+// `kill` / `pkill` (SIGTERM): quit normally, so ⌘Tab is handed back
 // and launchd sees a clean exit (no restart).
 signal(SIGTERM, SIG_IGN)
 let termSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)

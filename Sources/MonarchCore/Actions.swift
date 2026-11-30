@@ -1,4 +1,4 @@
-/// Every action Monarch can bind to a shortcut. Raw values are the keys used in config.json.
+/// Every action Monarch can bind to a shortcut. Raw values are the keys used in config.jsonc.
 public enum Action: String, CaseIterable, Sendable, Codable {
     // Snapping (⌃⌥)
     case snapLeft = "snap.left"            // ½ → ⅓ → ⅔ on repeat
@@ -29,6 +29,34 @@ public enum Action: String, CaseIterable, Sendable, Codable {
     case focusEast = "focus.east"
     case focusNorth = "focus.north"
     case focusSouth = "focus.south"
+
+    // Resize, move and swap the focused window
+    case windowGrow = "window.grow", windowShrink = "window.shrink"
+    case nudgeLeft = "window.nudge.left", nudgeRight = "window.nudge.right"
+    case nudgeUp = "window.nudge.up", nudgeDown = "window.nudge.down"
+    case swapWest = "window.swap.west", swapEast = "window.swap.east"
+    case swapNorth = "window.swap.north", swapSouth = "window.swap.south"
+
+    public var isSwapAction: Bool { rawValue.hasPrefix("window.swap.") }
+    /// Nudge in units of `WindowResize.nudgeStep`: (dx, dy), nil for other actions.
+    public var nudgeDirection: (dx: Int, dy: Int)? {
+        switch self {
+        case .nudgeLeft: (-1, 0)
+        case .nudgeRight: (1, 0)
+        case .nudgeUp: (0, -1)
+        case .nudgeDown: (0, 1)
+        default: nil
+        }
+    }
+    public var swapDirection: FocusLogic.Direction? {
+        switch self {
+        case .swapWest: .west
+        case .swapEast: .east
+        case .swapNorth: .north
+        case .swapSouth: .south
+        default: nil
+        }
+    }
 
     // Arrange the top N windows of the screen under the mouse (0 = all)
     case arrangeAll = "arrange.all"
@@ -64,6 +92,16 @@ public enum Action: String, CaseIterable, Sendable, Codable {
     case gatherApp4 = "workspace.gatherApp.4", gatherApp5 = "workspace.gatherApp.5", gatherApp6 = "workspace.gatherApp.6"
     case gatherApp7 = "workspace.gatherApp.7", gatherApp8 = "workspace.gatherApp.8", gatherApp9 = "workspace.gatherApp.9"
     case gatherApp10 = "workspace.gatherApp.10"
+    // ⌥⇧ N that always follows the window (no default key; "followOnSend" makes ⌥⇧ N do it too)
+    case moveFollow1 = "workspace.moveFollow.1", moveFollow2 = "workspace.moveFollow.2", moveFollow3 = "workspace.moveFollow.3"
+    case moveFollow4 = "workspace.moveFollow.4", moveFollow5 = "workspace.moveFollow.5", moveFollow6 = "workspace.moveFollow.6"
+    case moveFollow7 = "workspace.moveFollow.7", moveFollow8 = "workspace.moveFollow.8", moveFollow9 = "workspace.moveFollow.9"
+    case moveFollow10 = "workspace.moveFollow.10"
+    /// ⌥ Tab: the workspace this screen showed before the current one.
+    case workspaceBackAndForth = "workspace.backAndForth"
+    /// ⌃⌥ ] and ⌃⌥ [: next / previous workspace, like the four-finger swipe (stops at the ends).
+    case workspaceNext = "workspace.next"
+    case workspacePrevious = "workspace.previous"
     case restoreAllWindows = "workspace.restoreAll"
     /// A second key for the same thing (⌃⌥⌘ A).
     case restoreAllWindowsAlt = "workspace.restoreAll.alt"
@@ -75,6 +113,17 @@ public enum Action: String, CaseIterable, Sendable, Codable {
     // Overview (custom Mission Control)
     case toggleOverview = "overview.toggle"
 
+    // Terminal (the app in config.jsonc's "terminalApp", iTerm by default)
+    case openTerminal = "app.terminal"                      // open it, or bring it forward
+    case newTerminalWindow = "app.terminal.newWindow"       // a new window
+
+    public var isTerminalAction: Bool { rawValue.hasPrefix("app.terminal") }
+
+    // Scratchpad: one marked window, hidden and shown on demand
+    case scratchpadToggle = "scratchpad.toggle"
+    case scratchpadSet = "scratchpad.set"
+    public var isScratchpadAction: Bool { rawValue.hasPrefix("scratchpad.") }
+
     // Helpers
     case showHelp = "help.show"                  // the shortcut sheet
     case reloadConfig = "config.reload"
@@ -85,6 +134,8 @@ public enum Action: String, CaseIterable, Sendable, Codable {
     }
     /// ⌥⇧ N: the workspace to send the focused window to.
     public var moveWorkspace: Int? { rawValue.hasPrefix("workspace.move.") ? Int(rawValue.dropFirst(15)) : nil }
+    /// Send the focused window to workspace N and switch there with it.
+    public var moveFollowWorkspace: Int? { rawValue.hasPrefix("workspace.moveFollow.") ? Int(rawValue.dropFirst(21)) : nil }
     /// ⌃⇧ N: the workspace to gather every window of the focused app on.
     public var gatherAppWorkspace: Int? { rawValue.hasPrefix("workspace.gatherApp.") ? Int(rawValue.dropFirst(20)) : nil }
     /// ⌃⌥⇧ N: the workspace to send every window on the screen under the mouse to.
@@ -99,41 +150,46 @@ public enum Action: String, CaseIterable, Sendable, Codable {
     /// Handled by the auto-focus feature rather than snapping.
     public var isFocusAction: Bool { rawValue.hasPrefix("focus.") }
 
-    /// Shortcuts matching the Hammerspoon setup this replaces.
+    /// The default shortcuts.
     public var defaultShortcut: String {
         switch self {
-        case .snapLeft: "ctrl+alt+left"
-        case .snapRight: "ctrl+alt+right"
-        case .snapTop: "ctrl+alt+up"
-        case .snapBottom: "ctrl+alt+down"
-        case .maximize: "ctrl+alt+return"
-        case .center: "ctrl+alt+c"
-        case .topLeft: "ctrl+alt+u"
-        case .topRight: "ctrl+alt+i"
-        case .bottomLeft: "ctrl+alt+j"
-        case .bottomRight: "ctrl+alt+k"
-        case .leftThird: "ctrl+alt+d"
+        case .snapLeft: "alt+k"
+        case .snapRight: "alt+;"
+        case .snapTop: "alt+o"
+        case .snapBottom: "alt+."
+        case .maximize: "alt+l"
+        case .center: ""
+        case .topLeft: "alt+i"
+        case .topRight: "alt+p"
+        case .bottomLeft: "alt+,"
+        case .bottomRight: "alt+/"
+        case .leftThird: ""
         case .centerThird: "ctrl+alt+f"
-        case .rightThird: "ctrl+alt+g"
-        case .leftTwoThirds: "ctrl+alt+e"
-        case .rightTwoThirds: "ctrl+alt+t"
-        case .moveScreenWest: "ctrl+alt+cmd+left"
-        case .moveScreenEast: "ctrl+alt+cmd+right"
-        case .moveScreenNextMaximize: "ctrl+alt+cmd+return"
-        case .fillToggle: "ctrl+cmd+f"
+        case .rightThird: ""
+        case .leftTwoThirds: ""
+        case .rightTwoThirds: ""
+        case .moveScreenWest: "alt+shift+k"
+        case .moveScreenEast: "alt+shift+;"
+        case .moveScreenNextMaximize: "alt+shift+l"
+        case .fillToggle: "alt+f"
         case .toggleCrossScreenFocus: "ctrl+alt+m"
         case .toggleSameAppHover: "ctrl+alt+h"
-        case .focusOtherScreen: "ctrl+alt+n"
-        case .focusWest: "ctrl+alt+shift+left"
-        case .focusEast: "ctrl+alt+shift+right"
-        case .focusNorth: "ctrl+alt+shift+up"
-        case .focusSouth: "ctrl+alt+shift+down"
+        case .focusOtherScreen: "alt+g"
+        case .focusWest: "ctrl+alt+k"
+        case .focusEast: "ctrl+alt+;"
+        case .focusNorth: "ctrl+alt+o"
+        case .focusSouth: "ctrl+alt+."
         case .workspace1, .workspace2, .workspace3, .workspace4, .workspace5,
              .workspace6, .workspace7, .workspace8, .workspace9:
             "alt+" + rawValue.dropFirst(10)
         case .workspace10: "alt+0"
         case .moveToWorkspace10: "alt+shift+0"
-        case .sendAllToWorkspace10: ""
+        case .sendAllToWorkspace10: "ctrl+alt+shift+0"
+        case .moveFollow1, .moveFollow2, .moveFollow3, .moveFollow4, .moveFollow5,
+             .moveFollow6, .moveFollow7, .moveFollow8, .moveFollow9, .moveFollow10: ""
+        case .workspaceBackAndForth: "alt+tab"
+        case .workspaceNext: "alt+cmd+tab"
+        case .workspacePrevious: "alt+cmd+shift+tab"
         case .moveToWorkspace1, .moveToWorkspace2, .moveToWorkspace3, .moveToWorkspace4, .moveToWorkspace5,
              .moveToWorkspace6, .moveToWorkspace7, .moveToWorkspace8, .moveToWorkspace9:
             "alt+shift+" + rawValue.dropFirst(15)
@@ -144,10 +200,21 @@ public enum Action: String, CaseIterable, Sendable, Codable {
              .gatherApp6, .gatherApp7, .gatherApp8, .gatherApp9:
             "ctrl+shift+" + rawValue.dropFirst(20)
         case .gatherApp10: "ctrl+shift+0"
-        case .restoreAllWindows: "ctrl+alt+shift+0"
-        case .restoreAllWindowsAlt: "ctrl+alt+cmd+a"
-        case .toggleOverview: "ctrl+alt+space"
-        case .showHelp: "ctrl+alt+/"
+        case .restoreAllWindows: "alt+shift+r"
+        case .restoreAllWindowsAlt: ""
+        case .toggleOverview: "alt+cmd+space"
+        case .openTerminal: ""
+        case .newTerminalWindow: ""
+        case .windowGrow: "ctrl+alt+="
+        case .windowShrink: "ctrl+alt+-"
+        case .nudgeLeft, .nudgeRight, .nudgeUp, .nudgeDown: ""
+        case .swapWest: "ctrl+alt+shift+k"
+        case .swapEast: "ctrl+alt+shift+;"
+        case .swapNorth: "ctrl+alt+shift+o"
+        case .swapSouth: "ctrl+alt+shift+."
+        case .scratchpadToggle: "alt+`"
+        case .scratchpadSet: "alt+shift+`"
+        case .showHelp: "alt+shift+/"
         case .reloadConfig: "ctrl+alt+shift+r"
         case .gestureStatus: "ctrl+alt+shift+g"
         case .switcherNext: "cmd+tab"
@@ -173,8 +240,8 @@ public enum SnapLayouts {
         switch action {
         case .snapLeft: .cycle(key: "left", [UnitRect(0, 0, 0.5, 1), UnitRect(0, 0, 1.0 / 3, 1), UnitRect(0, 0, 2.0 / 3, 1)])
         case .snapRight: .cycle(key: "right", [UnitRect(0.5, 0, 0.5, 1), UnitRect(2.0 / 3, 0, 1.0 / 3, 1), UnitRect(1.0 / 3, 0, 2.0 / 3, 1)])
-        case .snapTop: .unit(UnitRect(0, 0, 1, 0.5))
-        case .snapBottom: .unit(UnitRect(0, 0.5, 1, 0.5))
+        case .snapTop: .cycle(key: "top", [UnitRect(0, 0, 1, 0.5), UnitRect(0, 0, 1, 1.0 / 3), UnitRect(0, 0, 1, 2.0 / 3)])
+        case .snapBottom: .cycle(key: "bottom", [UnitRect(0, 0.5, 1, 0.5), UnitRect(0, 2.0 / 3, 1, 1.0 / 3), UnitRect(0, 1.0 / 3, 1, 2.0 / 3)])
         case .maximize: .unit(UnitRect(0, 0, 1, 1))
         case .center: .unit(UnitRect(0.15, 0.15, 0.7, 0.7))
         case .topLeft: .unit(UnitRect(0, 0, 0.5, 0.5))

@@ -1,4 +1,4 @@
-/// Trackpad gesture settings (config.json "gestures").
+/// Trackpad gesture settings (config.jsonc "gestures").
 public struct GestureConfig: Codable, Sendable, Equatable {
     public enum Trigger: String, Codable, Sendable { case swipe, lift }
     public var enabled = true
@@ -101,17 +101,6 @@ public struct GestureConfig: Codable, Sendable, Equatable {
         blockScroll = try c.decodeIfPresent(Bool.self, forKey: .blockScroll) ?? d.blockScroll
         thumbCorner = try c.decodeIfPresent(Double.self, forKey: .thumbCorner) ?? d.thumbCorner
         thumbCorners = try c.decodeIfPresent([Corner].self, forKey: .thumbCorners)
-    }
-
-    /// The settings Hammerspoon uses from its saved "gesture.cfg" (numbers only, like Hammerspoon).
-    public init(hammerspoon cfg: [String: Any]) {
-        self.init()
-        if let t = cfg["trigger"] as? String, let tr = Trigger(rawValue: t) { trigger = tr }
-        func num(_ k: String) -> Double? { (cfg[k] is String) ? nil : (cfg[k] as? Double) ?? (cfg[k] as? Int).map(Double.init) }
-        threeFinger = num("sw3") ?? threeFinger
-        fourFinger = num("sw4") ?? fourFinger
-        ratio = num("ratio") ?? ratio
-        clickGuard = num("guard") ?? clickGuard
     }
 
     public func threshold(fingers: Int) -> Double { fingers == 3 ? threeFinger : fourFinger }

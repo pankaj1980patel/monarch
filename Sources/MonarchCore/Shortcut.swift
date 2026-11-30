@@ -22,6 +22,8 @@ public struct Shortcut: Sendable, Equatable, Hashable, CustomStringConvertible {
             case "alt", "opt", "option", "⌥": mods |= Self.option
             case "cmd", "command", "⌘": mods |= Self.cmd
             case "shift", "⇧": mods |= Self.shift
+            case "hyper": mods |= Self.control | Self.option | Self.cmd | Self.shift   // ⌃⌥⌘⇧ (Caps Lock remaps)
+            case "meh": mods |= Self.control | Self.option | Self.shift                 // ⌃⌥⇧
             default:
                 guard key == nil else { return nil }   // two non-modifier keys
                 key = part
@@ -31,6 +33,40 @@ public struct Shortcut: Sendable, Equatable, Hashable, CustomStringConvertible {
         keyCode = code
         modifiers = mods
         keyName = key
+    }
+
+    private init(keyCode: UInt32, modifiers: UInt32, keyName: String) {
+        self.keyCode = keyCode; self.modifiers = modifiers; self.keyName = keyName
+    }
+
+    /// A key press, as the shortcut recorder sees it (Carbon modifier masks). Nil for a key
+    /// Monarch has no name for.
+    public init?(keyCode: UInt32, modifiers: UInt32) {
+        guard let name = Self.keyNames[keyCode] else { return nil }
+        self.init(keyCode: keyCode, modifiers: modifiers & (Self.control | Self.option | Self.shift | Self.cmd), keyName: name)
+    }
+
+    /// One name per key code (the plain spelling, not "enter", "backspace" or "esc").
+    static let keyNames: [UInt32: String] = {
+        var m: [UInt32: String] = [:]
+        for (name, code) in keyCodes where !["enter", "backspace", "esc"].contains(name) { m[code] = name }
+        return m
+    }()
+
+    /// The config.jsonc form, e.g. "ctrl+alt+shift+k".
+    public var configText: String {
+        var parts: [String] = []
+        if modifiers & Self.control != 0 { parts.append("ctrl") }
+        if modifiers & Self.option != 0 { parts.append("alt") }
+        if modifiers & Self.shift != 0 { parts.append("shift") }
+        if modifiers & Self.cmd != 0 { parts.append("cmd") }
+        return (parts + [keyName]).joined(separator: "+")
+    }
+
+    /// The same modifiers on another key ("k" -> "a"). Nil for an unknown key name.
+    public func withKey(_ name: String) -> Shortcut? {
+        guard let code = Self.keyCodes[name] else { return nil }
+        return Shortcut(keyCode: code, modifiers: modifiers, keyName: name)
     }
 
     /// Display form, e.g. "⌃⌥⌘ ←".

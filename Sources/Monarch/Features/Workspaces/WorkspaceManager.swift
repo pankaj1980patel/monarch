@@ -14,18 +14,31 @@ final class WorkspaceManager {
     private let engine: WindowEngine
     private let displays: DisplayManager
     private let perf: PerformanceMonitor
-    private let bridge: HammerspoonBridge
     private let hud = WorkspaceHUD()
 
     private(set) var state = WorkspaceState()
+    /// Workspace names (config.jsonc "workspaceNames"), shown in the HUD and overview.
+    var names: [Int: String] = [:] { didSet { hud.names = names } }
+    /// config.jsonc "followOnSend": ⌥⇧ N also switches to workspace N.
+    var followOnSend = false
+    /// Where a minimized window picked in the overview's bottom panel opens (config "minimizedOpen").
+    var minimizedOpen: MinimizedOpen = .current
+    /// config.jsonc "appRules" (usable entries only) and "scratchpadApp".
+    var rules: [AppRule] = []
+    var scratchpadApp = ""
+    /// Windows app rules already looked at: a window is handled once, however often it is
+    /// reported as new (the 0.15 s retry, a read after a failed one).
+    private var ruled = Set<CGWindowID>()
+    /// A launch the scratchpad toggle started: the first window that app opens becomes the scratchpad window.
+    private var scratchLaunch: (bundleID: String, until: Double)?
     /// Called after every change (menu bar indicator, overview).
     var onChange: (() -> Void)?
-    /// Bridge commands that aren't about workspaces (overview, gesture state).
-    var onOtherCommand: ((HammerspoonBridge.Command) -> Void)?
     /// Focus a window (shared with auto focus / switcher so focus history stays right).
     var focus: ((CGWindowID, String, Double) -> Void)?
+    /// Recently used windows, most recent first (auto focus keeps the list).
+    var recentWindows: (() -> [CGWindowID])?
 
-    /// Only while Monarch owns the shortcuts; otherwise Hammerspoon manages workspaces.
+    /// Only while the shortcuts are on (and Accessibility is allowed); otherwise workspaces are left alone.
     private(set) var isActive = false
     private var lastSwitch: Double = 0
     /// Each display's UUID and frame: a change in either (plugged, unplugged, rearranged)
@@ -36,23 +49,36 @@ final class WorkspaceManager {
     private var opsInFlight = 0
     private var lastOpEnd: Double = 0
     private var restoreWork: DispatchWorkItem?
+    /// False from a display change until it has settled (or blinked back): window frames read
+    /// meanwhile may be where macOS shoved them, so they aren't remembered.
+    private var displaysStable = true
+    /// Last known frames of the windows showing on each display, for when one is unplugged.
+    private var shown = ShownCache()
 
     static var fileURL: URL {
         ConfigurationStore.url.deletingLastPathComponent().appendingPathComponent("workspaces.json")
     }
 
-    init(engine: WindowEngine, displays: DisplayManager, perf: PerformanceMonitor, bridge: HammerspoonBridge) {
+    init(engine: WindowEngine, displays: DisplayManager, perf: PerformanceMonitor) {
         self.engine = engine
         self.displays = displays
         self.perf = perf
-        self.bridge = bridge
         arrangement = DisplayArrangement(Self.signature(displays.displays))
 
         engine.onRemove { [unowned self] id in
             ops.forget(window: id)
             moves.forget(id)
-            if isActive, state.hidden.removeValue(forKey: String(id)) != nil { save() }
+            ruled.remove(id)
+            shown.forget(id)
+            guard isActive else { return }
+            var changed = state.hidden.removeValue(forKey: String(id)) != nil
+            if state.windowClosed(id) { changed = true }           // the scratchpad window closed
+            if state.forgetMinimized(id) { changed = true }
+            if state.forgetFullScreen(id) != nil { changed = true }
+            if changed { save() }
         }
+        engine.onAdd { [unowned self] w in windowAdded(w) }
+        engine.onLayoutChange { [unowned self] w in noteShown(w); noteMinimized(w); noteFullScreen(w) }
         // Moved out of its parking spot by the user or an app (e.g. a layout): no longer parked.
         engine.onUpdate { [unowned self] w in
             // A window on its way back has arrived once it's seen on its target's display.
@@ -94,7 +120,6 @@ final class WorkspaceManager {
                 wake(id, entry: e)
             }
         }
-        bridge.onCommand = { [unowned self] c in if isActive { handle(c) } }
     }
 
     /// A parked (or stranded) window got focus: show its workspace if it's still focused a
@@ -102,7 +127,7 @@ final class WorkspaceManager {
     /// ignored, except after a mouse click (Dock, notification): then it's checked again once
     /// the operation has finished.
     private func considerReveal(_ id: CGWindowID, attempt: Int) {
-        guard isActive, state.isParked(id) || isStranded(id) else { return }
+        guard isActive, state.isParked(id) || isStranded(id) || isFullScreenElsewhere(id) else { return }
         // Just started: not every app's windows are known yet, so a switch now would leave
         // some behind. Decide once they are.
         if engine.settlingFor > 0 {
@@ -141,7 +166,7 @@ final class WorkspaceManager {
                 return
             }
             let ok = FocusReveal.shouldReveal(stillFocused: self.engine.confirmedFocusedID == id,
-                                              stillParkedOrStranded: self.state.isParked(id) || self.isStranded(id),
+                                              stillParkedOrStranded: self.state.isParked(id) || self.isStranded(id) || self.isFullScreenElsewhere(id),
                                               operationSince: max(self.lastSwitch, self.lastOpEnd) > since || self.opsInFlight > 0)
             if ok {
                 Log.info(.workspaces, "\(self.who(id)) on a hidden workspace got focus: showing it")
@@ -188,24 +213,24 @@ final class WorkspaceManager {
     /// Minimized, or its app hidden (⌘H): not on screen, but still on a workspace.
     private func isAsleep(_ w: ManagedWindow) -> Bool { w.isMinimized || engine.hiddenPIDs.contains(w.pid) }
 
-    /// Takes over (or hands back) workspaces. On takeover the newest state is loaded: while
-    /// Hammerspoon runs, its saved state is always current (it manages workspaces itself while
-    /// Monarch is off, and mirrors Monarch's state while Monarch is on).
+    /// Starts (or stops) managing workspaces: with the shortcuts on and Accessibility allowed.
+    /// Starting loads the saved state.
     func setActive(_ active: Bool) {
         guard active != isActive else { return }
         isActive = active
         if active {
             load()
+            DispatchQueue.main.asyncAfter(deadline: .now() + engine.settlingFor + 0.3) { [weak self] in self?.populateShown() }
             // After apps have been discovered: bring back windows a crash or a lost entry left
             // parked with no workspace that knows them.
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.rescueParkedOrphans() }
         } else {
-            restoreWork?.cancel()                  // inactive: Hammerspoon owns the state now
+            restoreWork?.cancel()
             restoreWork = nil
-            // Without Hammerspoon nobody manages workspaces any more: windows left parked would
-            // look lost. Bring them back.
-            // Asynchronous: Monarch keeps running, and a hung app mustn't freeze the UI.
-            if !Self.hammerspoonRunning, !state.hidden.isEmpty { restoreAll() }
+            // Nobody manages workspaces while this is off: windows left parked would look lost.
+            // Bring them back. Asynchronous: Monarch keeps running, and a hung app mustn't
+            // freeze the UI.
+            if !state.hidden.isEmpty { restoreAll() }
         }
     }
 
@@ -218,13 +243,8 @@ final class WorkspaceManager {
         return String(cString: buf)
     }()
 
-    static var hammerspoonRunning: Bool {
-        !NSRunningApplication.runningApplications(withBundleIdentifier: "org.hammerspoon.Hammerspoon").isEmpty
-    }
-
-    /// Monarch is quitting. Hammerspoon, if it runs, takes the parked windows over (it mirrors
-    /// workspaces.json); otherwise they're brought back, or they'd stay off screen with nothing
-    /// to bring them back. `keepParked`: a restart (rebuild, handover to a newer copy), whose
+    /// Monarch is quitting: parked windows are brought back, or they'd stay off screen with
+    /// nothing to bring them back. `keepParked`: a restart (rebuild, handover to a newer copy), whose
     /// next copy loads the saved state.
     func prepareForQuit(keepParked: Bool) {
         // Moves still queued (a switch just before quitting) finish first: cut off, a restore
@@ -243,7 +263,7 @@ final class WorkspaceManager {
             }
             save()
         }
-        if isActive, !keepParked, !Self.hammerspoonRunning, !state.hidden.isEmpty || !moves.restoring.isEmpty { restoreAllNow(timeout: 2) }
+        if isActive, !keepParked, !state.hidden.isEmpty || !moves.restoring.isEmpty { restoreAllNow(timeout: 2) }
         flushSave()
     }
 
@@ -295,14 +315,14 @@ final class WorkspaceManager {
         }
         if group.wait(timeout: .now() + timeout) == .timedOut { Log.error(.workspaces, "quit: some apps didn't move their windows back in time") }
         // Forget only windows now really on screen: one that couldn't be moved (no permission,
-        // a hung app) stays parked and known, for the next launch or Hammerspoon.
+        // a hung app) stays parked and known, for the next launch.
         for k in Array(state.hidden.keys) {
             guard let id = UInt32(k), let f = WindowList.frame(of: id) else { state.hidden.removeValue(forKey: k); continue }
             if list.contains(where: { FocusLogic.visibleFraction(f, on: $0.frame) >= FocusLogic.minVisibleFraction }) {
                 state.hidden.removeValue(forKey: k)
             }
         }
-        if state.hidden.isEmpty { state.active.removeAll() }
+        if state.hidden.isEmpty { state.resetActive() }
         Log.notice(.workspaces, "parked windows brought back" + (state.hidden.isEmpty ? "" : "; \(state.hidden.count) couldn't be moved and stay parked"))
         save()
         flushSave()
@@ -311,9 +331,7 @@ final class WorkspaceManager {
     // MARK: Persistence
 
     private func load() {
-        if Self.hammerspoonRunning, let imported = HammerspoonBridge.importHammerspoonState() {
-            state = imported
-        } else if let data = try? Data(contentsOf: Self.fileURL) {
+        if let data = try? Data(contentsOf: Self.fileURL) {
             if let s = try? JSONDecoder().decode(WorkspaceState.self, from: data) {
                 state = s
             } else {
@@ -336,6 +354,8 @@ final class WorkspaceManager {
         let alive = Self.existingWindowIDs()
         let before = oldBoot ? -1 : state.hidden.count
         state.hidden = state.hidden.filter { UInt32($0.key).map(alive.contains) ?? false }
+        if let s = state.scratchpad, !alive.contains(s) { state.scratchpad = nil }     // closed meanwhile
+        state.pruneSnapshots(exists: alive.contains)
         let shown = state.dropShown(shows: { [self] id in WindowList.frame(of: id).map { !isOffScreen($0) } ?? false })
         Log.info(.workspaces, "loaded \(state.hidden.count) parked window(s)"
                  + (state.boot != savedBoot && savedBoot != nil ? " (entries from an earlier boot dropped)" : "")
@@ -345,11 +365,11 @@ final class WorkspaceManager {
 
     /// Encodes on main (the state is small), writes on a background queue so a slow disk never
     /// delays the HUD or the focus change. Writes that come in quick succession collapse into
-    /// one: only the newest state is written. Listeners of the file are told after it's written.
+    /// one: only the newest state is written.
     private func save() {
         let enc = JSONEncoder()
         enc.outputFormatting = [.sortedKeys]
-        if let data = try? enc.encode(state) { Self.writer.write(data, to: Self.fileURL) { [weak self] in self?.bridge.stateChanged() } }
+        if let data = try? enc.encode(state) { Self.writer.write(data, to: Self.fileURL) }
         onChange?()
     }
 
@@ -361,6 +381,8 @@ final class WorkspaceManager {
     // MARK: Commands
 
     func perform(_ action: Action, eventTime: Double) {
+        // Not running: a park now would stay parked (bringing windows back only runs while active).
+        guard isActive else { return }
         // Just started: wait until every app's windows are known (a switch now would leave the
         // windows of apps not found yet on screen, on the new workspace).
         if engine.settlingFor > 0 {
@@ -368,26 +390,16 @@ final class WorkspaceManager {
             return
         }
         if let n = action.switchWorkspace, let d = mouseDisplay() { switchTo(n, on: d, eventTime: eventTime) }
-        else if let n = action.moveWorkspace { moveFocused(to: n, eventTime: eventTime) }
+        else if let n = action.moveWorkspace { moveFocused(to: n, follow: followOnSend, eventTime: eventTime) }
+        else if let n = action.moveFollowWorkspace { moveFocused(to: n, follow: true, eventTime: eventTime) }
+        else if action == .workspaceBackAndForth, let d = mouseDisplay() { backAndForth(on: d, eventTime: eventTime) }
+        else if action == .workspaceNext { step(1, eventTime: eventTime) }
+        else if action == .workspacePrevious { step(-1, eventTime: eventTime) }
         else if let n = action.sendAllWorkspace, let d = mouseDisplay() { sendAll(to: n, from: d, eventTime: eventTime) }
         else if let n = action.gatherAppWorkspace { gatherApp(to: n, eventTime: eventTime) }
+        else if action == .scratchpadToggle { scratchpadToggle(eventTime: eventTime) }
+        else if action == .scratchpadSet { scratchpadSet() }
         else if action.isRestoreAll { restoreAll(); hud.toast("All windows back", on: mouseDisplay()) }
-    }
-
-    private func handle(_ c: HammerspoonBridge.Command) {
-        let now = PerformanceMonitor.now()
-        switch c {
-        case let .switchTo(n, uuid):
-            if let d = display(uuid) ?? mouseDisplay() { switchTo(n, on: d, eventTime: now) }
-        case let .place(id, uuid, n):
-            if let d = display(uuid) { place(id, on: d, workspace: n) }
-        case let .reveal(id):
-            reveal(id)
-        case .restoreAll:
-            restoreAll()
-        case .overview, .gesture:
-            onOtherCommand?(c)
-        }
     }
 
     /// Switches `display` to workspace `n`: parks what is showing there, brings back what was
@@ -402,7 +414,11 @@ final class WorkspaceManager {
         }
         lastSwitch = PerformanceMonitor.now()
 
-        let live = Live(WindowList.onScreen())
+        // A full-screen Space showing here: the desktop's windows aren't "on screen" then, so
+        // what's leaving comes from every Space's list (full-screen windows are never parked).
+        let onScreen = WindowList.onScreen()
+        let fullScreenUp = engine.fullScreenShowing(on: display, onScreen: onScreen) != nil
+        let live = Live(fullScreenUp ? WindowList.everySpace() : onScreen)
         var parks: [CGWindowID] = []
         for (z, id) in leaving(display, live).enumerated() {
             guard let f = currentFrame(id, live) else { continue }
@@ -412,7 +428,8 @@ final class WorkspaceManager {
         // Minimized windows and windows of hidden apps stay where they are, but belong to the
         // workspace being left (below its showing windows).
         let screens = displays.displays
-        let sleepers = Sleepers.leaving(windows: engine.windows.values.map { ($0.id, isAsleep($0), $0.frame) },
+        let skip = ignoredPIDs()
+        let sleepers = Sleepers.leaving(windows: engine.windows.values.filter { !skip.contains($0.pid) }.map { ($0.id, isAsleep($0), $0.frame) },
                                         display: display.id, isParked: { self.state.isParked($0) || self.moves.isParking($0) },
                                         displayOf: { Geometry.display(for: $0, in: screens)?.id })
         for (i, id) in sleepers.enumerated() {
@@ -431,8 +448,10 @@ final class WorkspaceManager {
             restores.append((id, Parking.fit(e.relativeFrame, into: display.visibleFrame.size)
                 .offsetBy(dx: display.visibleFrame.minX, dy: display.visibleFrame.minY)))
         }
-        state.active[uuid] = n
-        let top = focusID ?? restores.last?.0
+        state.activate(n, on: uuid)               // remembers the workspace it replaces
+        // Its most recent window may be a full-screen one: focusing that shows its Space.
+        let top = WorkspaceArrival.window(asked: focusID, restored: restores.map(\.0),
+                                          fullScreen: state.fullScreenWindows(of: n, on: uuid), mru: recentWindows?() ?? [])
         let seq = ops.begin(displays: [uuid], windows: parks + restores.map(\.0))
         Log.info(.workspaces, "#\(seq) switch \(cur) → \(n) on \(display.name): park \(parks.count), restore \(restores.count)")
 
@@ -445,6 +464,9 @@ final class WorkspaceManager {
             }
             if let top { self.finishFocus(top, seq: seq, on: display, metric: "12 workspace: switch → focused", since: eventTime) }
             else { self.focusTopOrNothing(on: display, eventTime: eventTime) }
+            // Nothing of the new workspace to focus, but a full-screen Space still showing here:
+            // back to the desktop, where the workspace is.
+            if top == nil, self.engine.fullScreenShowing(on: display) != nil { self.showDesktop() }
             self.perf.record("13 workspace: switch total", since: eventTime)
         }
         hud.flash(on: display, state: state, from: cur, target: nil)
@@ -457,21 +479,34 @@ final class WorkspaceManager {
             return
         }
         guard let d = mouseDisplay() else { return }
-        let n = max(1, min(WorkspaceState.count, state.activeWorkspace(d.uuid) + dir))
-        switchTo(n, on: d, eventTime: eventTime)
+        switchTo(state.stepped(dir, on: d.uuid), on: d, eventTime: eventTime)
     }
 
-    /// ⌥⇧ N: sends the focused window to workspace `n` of its display.
-    func moveFocused(to n: Int, eventTime: Double) {
+    /// ⌥ Tab: back to the workspace `display` showed before this one. With none (nothing
+    /// switched yet, or it was reset) it only flashes the HUD, like picking the current one.
+    func backAndForth(on display: Display, eventTime: Double) {
+        switchTo(state.previousWorkspace(display.uuid) ?? state.activeWorkspace(display.uuid), on: display, eventTime: eventTime)
+    }
+
+    /// ⌥⇧ N: sends the focused window to workspace `n` of its display. `follow`: then shows
+    /// `n` there with the window focused.
+    func moveFocused(to n: Int, follow: Bool = false, eventTime: Double) {
         // Where it really is (Monarch's own copy can still hold a parked position): where a
         // restore in flight takes it, else the window server's frame.
-        guard let id = engine.focusedID, !state.isParked(id), let w = engine.windows[id] else { return }
+        guard let id = engine.focusedID, !state.isParked(id), !isIgnored(id), let w = engine.windows[id] else { return }
         let frame = CurrentFrame.best(restoreTarget: moves.restoreTarget(id), live: WindowList.frame(of: id), cached: w.frame)
         guard !isOffScreen(frame), let d = Geometry.display(for: frame, in: displays.displays) else { return }
         guard n != state.activeWorkspace(d.uuid) else { return }
         lastSwitch = PerformanceMonitor.now()
         state.makeRoom(1, onTopOf: n, on: d.uuid)                 // on top of what's there
         state.hidden[String(id)] = entry(for: frame, ws: n, display: d, z: 1)
+        if follow {
+            // Recorded as parked on `n` but not moved: the switch leaves it out of what it
+            // parks (parked windows aren't "leaving"), restores it in place as the top window
+            // of `n` and focuses it.
+            switchTo(n, on: d, focusID: id, eventTime: eventTime)
+            return
+        }
         let seq = ops.begin(displays: [d.uuid], windows: [id])
         run(seq: seq, parks: [id], home: d, restores: []) { [weak self] in
             guard let self else { return }
@@ -520,7 +555,7 @@ final class WorkspaceManager {
 
         // The app's windows, top-most first: showing ones in window-server order, then parked
         // ones by their stack position. Minimized windows stay where they are.
-        let appWindows = engine.windows.values.filter { $0.pid == fw.pid && !$0.isMinimized && !moves.isParking($0.id) }
+        let appWindows = engine.windows.values.filter { $0.pid == fw.pid && !$0.isMinimized && !moves.isParking($0.id) && !isIgnored($0.id) }
         let rank = Dictionary(live.order.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { a, _ in a })
         var located: [(id: UInt32, location: AppGather.Location, key: Int)] = []
         for w in appWindows {
@@ -560,8 +595,16 @@ final class WorkspaceManager {
     }
 
     /// Overview drag: put window `id` on workspace `n` of `target` (visible if `n` is active there).
-    func place(_ id: CGWindowID, on target: Display, workspace n: Int) {
-        guard let w = engine.windows[id] else { return }
+    func place(_ id: CGWindowID, on target: Display, workspace n: Int, then done: (() -> Void)? = nil) {
+        guard let w = engine.windows[id], !isIgnored(id) else { return }
+        // In full screen it can't be moved or parked: it just belongs to workspace `n` now.
+        if w.isFullScreen, let fs = state.fullScreenOwner(id) {
+            state.fullScreen?[String(id)] = FullScreenWindow(ws: n, scr: fs.scr)
+            Log.info(.workspaces, "\(who(id)) (full screen) now on workspace \(n)")
+            save()
+            done?()
+            return
+        }
         let rel: CGRect
         if let e = state.parked(id) { rel = e.relativeFrame }
         else {
@@ -576,7 +619,7 @@ final class WorkspaceManager {
         if n == state.activeWorkspace(target.uuid) {
             state.hidden.removeValue(forKey: String(id))
             run(seq: seq, parks: [], home: target, restores: [(id, fitted.offsetBy(dx: target.visibleFrame.minX, dy: target.visibleFrame.minY))]) {
-                [weak self] in self?.save()
+                [weak self] in self?.save(); done?()
             }
         } else {
             // On top of that workspace: it's the window just dropped there.
@@ -584,12 +627,199 @@ final class WorkspaceManager {
             state.makeRoom(1, onTopOf: n, on: target.uuid)
             state.hidden[String(id)] = ParkedWindow(ws: n, scr: target.uuid, x: fitted.minX, y: fitted.minY,
                                                     w: fitted.width, h: fitted.height, z: 1)
-            run(seq: seq, parks: [id], home: target, restores: []) { [weak self] in self?.save() }
+            run(seq: seq, parks: [id], home: target, restores: []) { [weak self] in self?.save(); done?() }
         }
     }
 
+    // MARK: Scratchpad
+
+    /// Marks the focused window as the scratchpad window; again on it clears the mark.
+    func scratchpadSet() {
+        guard let id = engine.focusedID, !state.isParked(id), engine.windows[id] != nil else { return }
+        let d = mouseDisplay()
+        if !state.toggleScratchpadMark(id) {
+            save(); hud.toast("Scratchpad window cleared", on: d); return
+        }
+        // A hidden previous scratchpad window would stay hidden for good: put it back on screen.
+        // (toggleScratchpadMark already replaced the mark, so look it up by its entry.)
+        for (k, e) in state.hidden where e.isScratchpad {
+            guard let old = UInt32(k), old != id, let od = display(e.scr) else { continue }
+            place(old, on: od, workspace: state.activeWorkspace(od.uuid))
+        }
+        save()
+        hud.toast("Scratchpad window set", on: d)
+    }
+
+    /// Hidden or elsewhere: brought here, centered, focused. Showing and focused: hidden.
+    /// Showing but not focused: focused. With no window marked, `scratchpadApp`'s first
+    /// window is used (the app is launched if it isn't running).
+    func scratchpadToggle(eventTime: Double) {
+        guard let md = mouseDisplay() else { return }
+        var id = state.scratchpad.flatMap { engine.windows[$0] != nil ? $0 : nil }
+        if id == nil {
+            state.scratchpad = nil
+            let app = scratchpadApp.lowercased()
+            guard !app.isEmpty else { hud.toast("No scratchpad window: focus one and set it first", on: md); return }
+            id = engine.windows.values.filter { bundleID(of: $0.pid)?.lowercased() == app }
+                .sorted { ($0.isMinimized ? 1 : 0, $0.id) < ($1.isMinimized ? 1 : 0, $1.id) }.first?.id
+            guard let found = id else { launchScratchpadApp(scratchpadApp, on: md); return }
+            state.scratchpad = found
+            save()
+        }
+        guard let id, let w = engine.windows[id] else { return }
+        let entry = state.parked(id)
+        let frame = CurrentFrame.best(restoreTarget: moves.restoreTarget(id), live: WindowList.frame(of: id), cached: w.frame)
+        let on = entry == nil ? Geometry.display(for: frame, in: displays.displays) : nil
+        let asleep = isAsleep(w)
+        switch Scratchpad.toggle(parked: entry != nil || asleep || isOffScreen(frame),
+                                 onMouseDisplay: on?.uuid == md.uuid, focused: engine.focusedID == id) {
+        case .focus:
+            focus?(id, "12 workspace: scratchpad → focused", eventTime)
+        case .hide:
+            guard let d = on else { return }
+            lastSwitch = PerformanceMonitor.now()
+            // Parked on "workspace 0": no switch restores it, restoreAll and quit still do.
+            state.hidden[String(id)] = self.entry(for: frame, ws: ParkedWindow.scratchpadWorkspace, display: d, z: 0)
+            let seq = ops.begin(displays: [d.uuid], windows: [id])
+            run(seq: seq, parks: [id], home: d, restores: []) { [weak self] in
+                guard let self else { return }
+                self.save()
+                if self.ops.isLatest(seq, on: d.uuid) { self.focusTopOrNothing(on: d, eventTime: eventTime) }
+            }
+        case .bring:
+            bringScratchpad(id, on: md, eventTime: eventTime)
+        }
+    }
+
+    private func bringScratchpad(_ id: CGWindowID, on md: Display, eventTime: Double) {
+        guard let w = engine.windows[id] else { return }
+        var previous: [CGWindowID: ParkedWindow] = [:]
+        let size: CGSize
+        if let e = state.hidden.removeValue(forKey: String(id)) {
+            previous[id] = e
+            size = e.relativeFrame.size
+        } else {
+            size = CurrentFrame.best(restoreTarget: moves.restoreTarget(id), live: WindowList.frame(of: id), cached: w.frame).size
+        }
+        wakeUp(id)
+        lastSwitch = PerformanceMonitor.now()
+        let target = Scratchpad.frame(size: size, in: md.visibleFrame)
+        let seq = ops.begin(displays: [md.uuid], windows: [id])
+        run(seq: seq, parks: [], home: md, restores: [(id, target)], focusOn: id, focusSince: eventTime, previous: previous) { [weak self] in
+            guard let self else { return }
+            self.save()
+            guard self.ops.isLatest(seq, on: md.uuid) else {
+                self.earlyFocused.removeValue(forKey: seq); self.failedFocus.remove(seq); return
+            }
+            self.finishFocus(id, seq: seq, on: md, metric: "12 workspace: scratchpad → focused", since: eventTime)
+        }
+    }
+
+    private func launchScratchpadApp(_ bundleID: String, on d: Display) {
+        // Already running but with no window: bring it forward (its first window to open later
+        // isn't the user's pick, so nothing is armed).
+        if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
+            running.activate()
+            hud.toast("The scratchpad app has no window", on: d)
+            return
+        }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            hud.toast("Scratchpad app not found: \(bundleID)", on: d); return
+        }
+        scratchLaunch = (bundleID, PerformanceMonitor.now() + 15)       // its first new window becomes the scratchpad
+        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { _, _ in }
+    }
+
     /// Shows the workspace holding window `id` and focuses it.
+    /// Remembers which workspace a window was minimized on (while that workspace showed), so
+    /// the overview can say where it's from and `bringBack` can open it there; forgets it once
+    /// the window is back.
+    private func noteMinimized(_ w: ManagedWindow) {
+        guard isActive else { return }
+        if w.isMinimized {
+            guard !state.isParked(w.id), let d = Geometry.display(for: w.frame, in: displays.displays) else { return }
+            if state.noteMinimized(w.id, scr: d.uuid, ws: state.activeWorkspace(d.uuid)) { save() }
+        } else if state.forgetMinimized(w.id) {
+            save()
+        }
+    }
+
+    /// A window picked from the overview's bottom panel (click or ↩). A minimized window opens
+    /// where `minimizedOpen` says: on the workspace it was minimized from, or on the workspace
+    /// showing now on the mouse's display. Anything else in the panel (an app hidden, another
+    /// Space, off screen) is un-hidden and revealed where it is.
+    func bringBack(_ id: CGWindowID, eventTime: Double = PerformanceMonitor.now()) {
+        guard let w = engine.windows[id] else { return }
+        guard w.isMinimized, isActive else {
+            if isAsleep(w) { wakeUp(id) }
+            reveal(id, eventTime: eventTime)
+            return
+        }
+        let origin = state.minimizedOrigin(id)
+        switch minimizedOpen {
+        case .origin:
+            if let o = origin, let d = display(o.scr), !state.isParked(id), o.ws != state.activeWorkspace(o.scr) {
+                // Give it an asleep entry on its workspace: `reveal` then shows that workspace
+                // and wakes it there (the path a minimized window on a hidden workspace takes).
+                let f = w.frame.offsetBy(dx: -d.visibleFrame.minX, dy: -d.visibleFrame.minY)
+                state.makeRoom(1, onTopOf: o.ws, on: d.uuid)
+                state.hidden[String(id)] = ParkedWindow(ws: o.ws, scr: d.uuid, x: f.minX, y: f.minY,
+                                                        w: f.width, h: f.height, z: 1, asleep: true)
+            }
+            reveal(id, eventTime: eventTime)
+        case .current:
+            guard let here = mouseDisplay() else { reveal(id, eventTime: eventTime); return }
+            wakeUp(id)
+            if state.hidden.removeValue(forKey: String(id)) != nil { save() }
+            let f = WindowList.frame(of: id) ?? w.frame
+            if Geometry.display(for: f, in: displays.displays)?.id == here.id {
+                focus?(id, "12 workspace: reveal → focused", eventTime)
+            } else {
+                place(id, on: here, workspace: state.activeWorkspace(here.uuid)) { [weak self] in
+                    self?.focus?(id, "12 workspace: reveal → focused", eventTime)
+                }
+            }
+        }
+    }
+
+    /// A window from the overview's bottom panel carried or sent to workspace `n` of `display`:
+    /// un-minimized and its app shown, then placed like any window.
+    func placeFromPanel(_ id: CGWindowID, on display: Display, workspace n: Int) {
+        guard let w = engine.windows[id] else { return }
+        if isAsleep(w) {
+            wakeUp(id)
+            // An asleep entry would wake its old workspace; the window goes where it's put now.
+            if state.parked(id)?.isAsleep == true { state.hidden.removeValue(forKey: String(id)) }
+            state.forgetMinimized(id)
+        }
+        place(id, on: display, workspace: n)
+    }
+
+    /// Where a minimized window was minimized from, for the overview: its workspace, and the
+    /// display's name when there's more than one display.
+    func minimizedLabel(_ id: CGWindowID) -> String? {
+        guard let o = state.minimizedOrigin(id) else { return nil }
+        let name = workspaceTitle(o.ws)
+        guard displays.displays.count > 1 else { return name }
+        return name + " · " + (display(o.scr)?.name ?? "disconnected display")
+    }
+
+    private func workspaceTitle(_ n: Int) -> String {
+        "workspace \(n)" + (names[n].map { " " + $0 } ?? "")
+    }
+
     func reveal(_ id: CGWindowID, eventTime: Double = PerformanceMonitor.now()) {
+        // The hidden scratchpad window (picked in the switcher, Dock click): brought here, not "its workspace".
+        if let e = state.parked(id), e.isScratchpad {
+            if let d = mouseDisplay() { bringScratchpad(id, on: d, eventTime: eventTime) }
+            return
+        }
+        // In full screen, owned by a workspace that isn't showing: show that workspace (and the
+        // window's Space).
+        if let fs = state.fullScreenOwner(id), fs.ws != state.activeWorkspace(fs.scr), let d = display(fs.scr) {
+            switchTo(fs.ws, on: d, focusID: id, eventTime: eventTime)
+            return
+        }
         guard let e = state.parked(id) else {
             if isStranded(id) { rescue(id, eventTime: eventTime) } else { focus?(id, "12 workspace: reveal → focused", eventTime) }
             return
@@ -756,36 +986,104 @@ final class WorkspaceManager {
         }
         Log.notice(.workspaces, "restore all: \(restores.count) window(s) back, every display on workspace 1")
         state.hidden.removeAll()
-        state.active.removeAll()
+        state.resetActive()
+        state.snapshots = nil                                    // "everything back" includes unplugged displays' memory
         guard let home = list.first else { save(); return }
         let seq = ops.begin(displays: list.map(\.uuid), windows: restores.map(\.0))
         run(seq: seq, parks: [], home: home, restores: restores, previous: previous) { [weak self] in self?.save() }
         if restores.isEmpty { save() }
     }
 
-    /// Display plugged in or out: bring everything back (like the Hammerspoon setup did),
-    /// after the arrangement has settled.
+    /// A display plugged in or out, or resized or rearranged. After the arrangement has been the
+    /// same for 2 s (a monitor that blinks off and on changes nothing):
+    /// - a display that is gone: its workspaces are remembered and its windows come onto the
+    ///   remaining display; the other displays' workspaces and parked windows are untouched;
+    /// - a display that is back (same UUID, same boot): its workspaces and windows return;
+    /// - same displays, new geometry: nothing is forgotten; parked windows are parked again.
     func displaysChanged() {
         let now = Self.signature(displays.displays)
-        guard isActive else { arrangement.accept(now); return }    // Hammerspoon owns the state while inactive
+        guard isActive else { arrangement.accept(now); return }    // not managing workspaces now
         let wasPending = restoreWork != nil
         restoreWork?.cancel()
         restoreWork = nil
         guard arrangement.changed(to: now) == .scheduleRestore else {
             // Blinked back: nothing changed. Windows macOS pulled on screen meanwhile go back.
+            displaysStable = true
             if wasPending { Log.notice(.displays, "displays back as before: workspaces kept"); reparkShownLater() }
             return
         }
-        Log.notice(.displays, "displays changed (\(displays.displays.count) now): restoring windows in 2 s unless they come back")
+        displaysStable = false
+        Log.notice(.displays, "displays changed (\(displays.displays.count) now): handling it in 2 s unless they come back")
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.isActive else { return }
             self.restoreWork = nil
-            guard self.arrangement.settle(Self.signature(self.displays.displays)), !self.state.hidden.isEmpty else { return }
-            Log.notice(.displays, "display change settled: bringing every window back")
-            self.restoreAll()
+            let old = self.arrangement.settled
+            let new = Self.signature(self.displays.displays)
+            guard self.arrangement.settle(new) else { self.displaysStable = true; return }
+            self.displaysSettled(DisplayChange.between(old: old, new: new))
         }
         restoreWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+    }
+
+    private func displaysSettled(_ change: DisplayChange) {
+        defer {
+            displaysStable = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.populateShown() }
+        }
+        let list = displays.displays
+        // No display at all (all asleep or unplugged): nothing can be moved; state stays for when they return.
+        guard let home = list.first else { return }
+        state.forgetParkSpots()
+        let exists: (UInt32) -> Bool = { [self] id in engine.windows[id].map { !isAsleep($0) } ?? false }
+
+        if !change.removed.isEmpty {
+            let evacuees = state.unplug(change.removed, shown: shown, exists: exists)
+            Log.notice(.displays, "display(s) gone: \(evacuees.count) window(s) brought onto \(home.name), their workspaces remembered")
+            var restores: [(CGWindowID, CGRect)] = []
+            var previous: [CGWindowID: ParkedWindow] = [:]
+            for ev in evacuees {
+                restores.append((ev.id, Parking.fit(ev.entry.relativeFrame, into: home.visibleFrame.size)
+                    .offsetBy(dx: home.visibleFrame.minX, dy: home.visibleFrame.minY)))
+                if ev.wasParked { previous[ev.id] = ev.entry }
+            }
+            let seq = ops.begin(displays: [home.uuid], windows: restores.map(\.0))
+            run(seq: seq, parks: [], home: home, restores: restores, previous: previous) { [weak self] in self?.save() }
+            if restores.isEmpty { save() }
+        }
+        for uuid in change.added.sorted() {
+            guard let d = display(uuid), let plan = state.replug(uuid, exists: exists) else { continue }
+            Log.notice(.displays, "display \(d.name) is back: \(plan.show.count) window(s) shown, \(plan.park.count) parked again")
+            let restores = plan.show.map { s in
+                (CGWindowID(s.id), Parking.fit(s.entry.relativeFrame, into: d.visibleFrame.size)
+                    .offsetBy(dx: d.visibleFrame.minX, dy: d.visibleFrame.minY)) }
+            let seq = ops.begin(displays: [d.uuid], windows: restores.map(\.0) + plan.park.map(\.id))
+            run(seq: seq, parks: plan.park.map(\.id), home: d, restores: restores) { [weak self] in self?.save() }
+            save()
+        }
+        if change.isRearrangement {
+            Log.notice(.displays, "display geometry changed: workspaces kept")
+            reparkShownLater()
+        }
+        save()
+        // Anything macOS left stranded off screen meanwhile.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.rescueParkedOrphans() }
+    }
+
+    /// Remembers where a window is showing (only while the displays are stable).
+    private func noteShown(_ w: ManagedWindow) {
+        guard isActive, displaysStable, restoreWork == nil, displays.displays.count > 1,
+              !w.isMinimized, !state.isParked(w.id), !moves.isParking(w.id), moves.restoreTarget(w.id) == nil,
+              !isOffScreen(w.frame) else { return }
+        shown.record(w.id, frame: w.frame, z: 0, displays: displays.displays)
+    }
+
+    /// Every showing window, front to back, from the window server (at start and after a display change).
+    private func populateShown() {
+        guard isActive, displaysStable, displays.displays.count > 1 else { return }
+        for (z, w) in WindowList.onScreen().enumerated() where engine.windows[w.id] != nil && !state.isParked(w.id) && !isOffScreen(w.frame) {
+            shown.record(w.id, frame: w.frame, z: z + 1, displays: displays.displays)
+        }
     }
 
     /// After a display blink: parked windows macOS moved onto a display are parked again,
@@ -1038,26 +1336,82 @@ final class WorkspaceManager {
     /// Windows on `display` for a workspace operation or the overview: those showing there and
     /// those still being restored there (see `WorkspaceSwitch.leaving`). Restores the window
     /// server already shows on screen are marked arrived.
-    private func leaving(_ display: Display, _ live: Live) -> [CGWindowID] {
+    /// `includeIgnored`: windows of "ignore" apps count too (they're never parked, so a switch
+    /// leaves them out; the overview still lists them).
+    private func leaving(_ display: Display, _ live: Live, includeIgnored: Bool = false) -> [CGWindowID] {
         for (id, target) in moves.restoring {
             if let f = live.frames[id], arrived(f, at: target) { moves.restoreArrived(id) }
         }
         let screens = displays.displays
-        return WorkspaceSwitch.leaving(visible: visibleWindows(on: display, live: live), restoring: moves.restoring,
-                                       isParked: { self.state.isParked($0) },
-                                       displayOf: { Geometry.display(for: $0, in: screens)?.id }, display: display.id)
+        let all = WorkspaceSwitch.leaving(visible: visibleWindows(on: display, live: live), restoring: moves.restoring,
+                                          isParked: { self.state.isParked($0) },
+                                          displayOf: { Geometry.display(for: $0, in: screens)?.id }, display: display.id)
+        guard !includeIgnored else { return all }
+        let skip = ignoredPIDs()
+        return skip.isEmpty ? all : all.filter { id in engine.windows[id].map { !skip.contains($0.pid) } ?? true }
     }
 
     /// Every window on `display` right now, top-most first, including windows still on their
     /// way back from a switch that just happened (the overview shows them where they're going).
-    func shownWindows(on display: Display, live: Live) -> [CGWindowID] { leaving(display, live) }
+    func shownWindows(on display: Display, live: Live) -> [CGWindowID] { leaving(display, live, includeIgnored: true) }
+
+    // MARK: App rules
+
+    private func bundleID(of pid: pid_t) -> String? { NSRunningApplication(processIdentifier: pid)?.bundleIdentifier }
+
+    /// Processes of apps Monarch must not move ("ignore" rules). Empty (and free) without such rules.
+    private func ignoredPIDs() -> Set<pid_t> {
+        let bundles = AppRules.ignoredBundles(rules)
+        guard !bundles.isEmpty else { return [] }
+        return Set(engine.apps.keys.filter { pid in bundleID(of: pid).map { bundles.contains($0.lowercased()) } ?? false })
+    }
+
+    func isIgnored(pid: pid_t) -> Bool {
+        guard !rules.isEmpty, let b = bundleID(of: pid) else { return false }
+        return AppRules.ignoredBundles(rules).contains(b.lowercased())
+    }
+
+    func isIgnored(_ id: CGWindowID) -> Bool { engine.windows[id].map { isIgnored(pid: $0.pid) } ?? false }
+
+    /// A new window appeared: the scratchpad app's first window becomes the scratchpad window;
+    /// an app rule sends it to its display and workspace without switching the view.
+    private func windowAdded(_ w: ManagedWindow) {
+        guard isActive, engine.settlingFor == 0, !ruled.contains(w.id), !state.isParked(w.id) else { return }
+        guard let bid = bundleID(of: w.pid) else { return }
+        if let l = scratchLaunch, PerformanceMonitor.now() < l.until, l.bundleID.lowercased() == bid.lowercased() {
+            scratchLaunch = nil
+            state.scratchpad = w.id
+            save()
+        }
+        guard let rule = AppRules.match(rules, bundleID: bid), !rule.isIgnore else { return }
+        ruled.insert(w.id)
+        // Apps place a window themselves just after creating it: look again once that's done.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.applyRule(rule, to: w.id) }
+    }
+
+    private func applyRule(_ rule: AppRule, to id: CGWindowID) {
+        guard isActive, let w = engine.windows[id], !state.isParked(id), !w.isMinimized, !moves.isParking(id) else { return }
+        let frame = CurrentFrame.best(restoreTarget: moves.restoreTarget(id), live: WindowList.frame(of: id), cached: w.frame)
+        guard !isOffScreen(frame) else { return }
+        let from = Geometry.display(for: frame, in: displays.displays)
+        guard let p = AppRules.placement(for: rule, windowDisplay: from, displays: displays.displays,
+                                         active: { self.state.activeWorkspace($0) }) else { return }
+        Log.info(.workspaces, "app rule \(rule.app): \(who(id)) → workspace \(p.workspace) on \(p.display.name)")
+        let wasFocused = engine.focusedID == id
+        place(id, on: p.display, workspace: p.workspace) { [weak self] in
+            // It left the screen it was opened on: focus what's there now.
+            guard let self, wasFocused, let from, p.workspace != self.state.activeWorkspace(p.display.uuid) || from.uuid != p.display.uuid
+            else { return }
+            self.focusTopOrNothing(on: from, eventTime: PerformanceMonitor.now())
+        }
+    }
 
     /// Windows showing on `display`, top-most first, from the window server's live frames.
     func visibleWindows(on display: Display, live: Live? = nil) -> [CGWindowID] {
         let live = live ?? Live(WindowList.onScreen())
         let screens = displays.displays
         return live.order.filter { id in
-            guard let w = engine.windows[id], !w.isMinimized, !engine.hiddenPIDs.contains(w.pid), !state.isParked(id)
+            guard let w = engine.windows[id], !w.isMinimized, !w.isFullScreen, !engine.hiddenPIDs.contains(w.pid), !state.isParked(id)
             else { return false }
             let f = live.frames[id] ?? w.frame
             return Geometry.display(for: f, in: screens)?.id == display.id
@@ -1099,6 +1453,45 @@ final class WorkspaceManager {
         Set(list.map { "\($0.uuid)@\(Int($0.frame.minX)),\(Int($0.frame.minY)),\(Int($0.frame.width)),\(Int($0.frame.height))" })
     }
 
+    // MARK: Full screen
+
+    /// In macOS full screen, owned by a workspace that isn't the one showing on its display.
+    func isFullScreenElsewhere(_ id: CGWindowID) -> Bool {
+        guard let fs = state.fullScreenOwner(id) else { return false }
+        return fs.ws != state.activeWorkspace(fs.scr)
+    }
+
+    /// A window entered or left macOS full screen. Entering: it stays with the workspace showing
+    /// on its display (it was showing there). Leaving: if that workspace isn't the one showing
+    /// now, it goes back to it (parked there) once the exit animation is over.
+    private func noteFullScreen(_ w: ManagedWindow) {
+        guard isActive else { return }
+        if w.isFullScreen {
+            guard state.fullScreenOwner(w.id) == nil, let d = Geometry.display(for: w.frame, in: displays.displays) else { return }
+            let ws = state.parked(w.id)?.ws ?? state.activeWorkspace(d.uuid)
+            state.hidden.removeValue(forKey: String(w.id))
+            state.noteFullScreen(w.id, scr: d.uuid, ws: ws)
+            Log.info(.workspaces, "\(who(w.id)) went full screen on \(d.name): stays on workspace \(ws)")
+            save()
+        } else if let fs = state.forgetFullScreen(w.id) {
+            save()
+            guard fs.ws != state.activeWorkspace(fs.scr), let d = display(fs.scr) else { return }
+            Log.info(.workspaces, "\(who(w.id)) left full screen: back to workspace \(fs.ws)")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                guard let self, let now = self.engine.windows[w.id], !now.isFullScreen, !self.state.isParked(w.id) else { return }
+                self.place(w.id, on: d, workspace: fs.ws)
+            }
+        }
+    }
+
+    /// Back to the desktop from a full-screen Space when no window there can be focused:
+    /// activating Finder (which owns the desktop) makes macOS change Space.
+    private func showDesktop() {
+        guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first else { return }
+        NSApp.yieldActivation(to: finder)
+        finder.activate()
+    }
+
     /// Almost entirely off every display (where parking puts windows).
     private func isOffScreen(_ frame: CGRect) -> Bool {
         !displays.displays.contains { FocusLogic.visibleFraction(frame, on: $0.frame) >= FocusLogic.minVisibleFraction }
@@ -1118,8 +1511,7 @@ private final class StateWriter: @unchecked Sendable {
     private let lock = NSLock()
     private var pending: Data?
 
-    /// `written` runs on main after the newest data is on disk.
-    func write(_ data: Data, to url: URL, written: @escaping @MainActor () -> Void) {
+    func write(_ data: Data, to url: URL) {
         lock.lock()
         let scheduled = pending != nil
         pending = data
@@ -1130,7 +1522,6 @@ private final class StateWriter: @unchecked Sendable {
             guard let d else { return }
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? d.write(to: url, options: .atomic)
-            DispatchQueue.main.async { MainActor.assumeIsolated { written() } }
         }
     }
 

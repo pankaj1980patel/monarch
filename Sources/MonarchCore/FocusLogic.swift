@@ -42,7 +42,7 @@ public struct FocusHistory: Sendable {
 
 public enum FocusLogic {
     /// A window counts as being on a display only if at least this much of it is visible there.
-    /// This also excludes windows Hammerspoon parks off-screen for hidden workspaces
+    /// This also excludes windows parked off-screen for hidden workspaces
     /// (only a 1×30 pt sliver of those stays on screen).
     public static let minVisibleFraction = 0.3
 

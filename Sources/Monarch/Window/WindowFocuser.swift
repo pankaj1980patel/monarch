@@ -6,8 +6,8 @@ import Synchronization
 ///
 /// Uses the same private SkyLight calls as AltTab and yabai: make the process frontmost for
 /// that one window, then post the two "make key window" event records, then AXRaise.
-/// Activating the app the public way brings every one of its windows forward — the iTerm
-/// "both screens come forward" bug from the Hammerspoon days.
+/// Activating the app the public way brings every one of its windows forward (iTerm then
+/// showed both screens at once).
 ///
 /// The private symbols are looked up at runtime. If a macOS update removes them, focusing
 /// falls back to public calls instead of crashing: Monarch yields activation to the app and
@@ -50,9 +50,25 @@ enum WindowFocuser {
     /// - On the focus queue: make the process frontmost for that window and make it key
     ///   (WindowServer only: needs the pid and window id, not the app's attention).
     /// - On the app's queue: AXRaise, the only part that talks to the app.
-    static func focus(_ id: CGWindowID, of app: TrackedApp, perf: PerformanceMonitor, metric: String, since start: Double) {
+    /// - `otherSpace` (see `WindowEngine.needsSpaceSwitch`): the window is in another Space (a
+    ///   full-screen one, or the desktop while a full-screen one shows). The calls above don't
+    ///   change Space, and once they've made the app frontmost, activating it doesn't either.
+    ///   So only the public way: the window is made main, then the app is activated, and macOS
+    ///   goes to the Space of the app's main window.
+    static func focus(_ id: CGWindowID, of app: TrackedApp, perf: PerformanceMonitor, metric: String, since start: Double,
+                      otherSpace: Bool = false) {
         let gen = generation.add(1, ordering: .relaxed).newValue
         let pid = app.pid
+        if otherSpace {
+            app.queue.async {
+                guard generation.load(ordering: .relaxed) == gen, let win = app.element(for: id) else { return }
+                AXUIElementSetAttributeValue(win, kAXMainAttribute as CFString, kCFBooleanTrue)
+                AXUIElementPerformAction(win, kAXRaiseAction as CFString)
+                activateFallback(pid)
+                perf.record(metric, since: start)
+            }
+            return
+        }
         focusQueue.async {
             guard generation.load(ordering: .relaxed) == gen else { return }
             let raised: Bool = {

@@ -8,7 +8,7 @@ If you're looking for an alternative to Rectangle, Magnet, Amethyst, yabai, Aero
 
 ![Monarch overview: each workspace shown as a card listing its windows, with a "+" card for the next empty workspace](docs/images/overview.png)
 
-*The overview (⌃⌥ Space, or swipe up with three fingers). This image uses sample windows. Regenerate it with `Monarch --render-overview-demo docs/images/overview.png`.*
+*The overview (⌥⌘ Space, or swipe up with three fingers). This image uses sample windows. Regenerate it with `Monarch --render-overview-demo docs/images/overview.png`.*
 
 **Contents:** [Features](#features) · [Install](#install) · [Quick start](#quick-start-your-first-5-minutes) · [Shortcuts](#keyboard-shortcuts) · [Gestures](#trackpad-gestures) · [Configuration](#configuration) · [Troubleshooting](#troubleshooting) · [FAQ](#faq) · [Build from source](#build-from-source) · [Design](#design-and-architecture)
 
@@ -16,7 +16,7 @@ If you're looking for an alternative to Rectangle, Magnet, Amethyst, yabai, Aero
 
 | Feature | What it does |
 |---|---|
-| **Window snapping** | Halves, quarters, thirds, two-thirds, center and maximize from the keyboard. Pressing ⌃⌥ ← again steps through ½ → ⅓ → ⅔. |
+| **Window snapping** | Halves, quarters, thirds, two-thirds, center and maximize from the keyboard. Pressing ⌥ K again steps through ½ → ⅓ → ⅔. |
 | **Tiling on demand** | ⌃⌥⌘ 1…9 tiles the top N windows on the screen under the mouse. ⌃⌥⌘ 0 tiles all of them. |
 | **Workspaces without Spaces** | Each display has ten workspaces of its own (on keys 1–9 and 0), like i3. Switching is instant: no Spaces animation, and System Settings stays as it is. Windows come back exactly where you left them, even after a restart. |
 | **Overview** | A Mission Control–style view of every workspace on every display. Drag windows between workspaces, or do everything from the keyboard. |
@@ -66,11 +66,11 @@ Then allow Monarch under Accessibility (step 3 below).
 
 Once Monarch is running, try these in order:
 
-1. **See every shortcut:** press **⌃⌥ /**. Leave the sheet open while you learn.
-2. **Snap a window:** press **⌃⌥ ←**, then press it again to go from ½ to ⅓ to ⅔. **⌃⌥ ↩** maximizes, **⌃⌥ C** centers.
+1. **See every shortcut:** press **⌥ ?** (⌥⇧ /). Leave the sheet open while you learn.
+2. **Snap a window:** press **⌥ K**, then press it again to go from ½ to ⅓ to ⅔. **⌥ L** maximizes, and again centers.
 3. **Tile what's open:** **⌃⌥⌘ 2** puts your two most recent windows side by side.
 4. **Use workspaces:** press **⌥ 2** to switch the screen under the mouse to an empty workspace 2. Then go back with **⌥ 1**, focus a window and press **⌥⇧ 2** to send it to workspace 2. To move every window of an app at once (all your browser windows, say), focus one and press **⌃⇧ 3**. The menu bar shows which workspace each display is on.
-5. **Open the overview:** **⌃⌥ Space**, or swipe up with three fingers. Click a window to go to it, or drag it onto another card to move it.
+5. **Open the overview:** **⌥⌘ Space**, or swipe up with three fingers. Click a window to go to it, or drag it onto another card to move it.
 6. **Switch windows:** hold **⌘** and tap **Tab**. A quick ⌘Tab jumps between your last two windows without showing the panel.
 
 > **Modifier key reference:** ⌃ Control · ⌥ Option · ⌘ Command · ⇧ Shift · ↩ Return
@@ -79,19 +79,37 @@ Once Monarch is running, try these in order:
 
 ## Keyboard shortcuts
 
-These are the defaults. Every one can be changed in [the config file](#configuration), and **⌃⌥ /** always shows the shortcuts you're actually using.
+These are the defaults. Every one can be changed in [the config file](#configuration), and **⌥ ?** (⌥⇧ /) always shows the shortcuts you're actually using.
+
+The everyday keys fit under one hand, with the thumb on ⌥:
+
+- **⌥** places the window or goes to a workspace. **⌥⇧** does the same on the other screen, or sends the window.
+- **⌃⌥** focuses the window in a direction, and **⌃⌥⇧** swaps with it. **⌥⌘** steps through workspaces.
+- The letter keys are laid out like the screen. The right-hand grid is the default; set `keyGrid` to `"left"` for the left-hand one, or `"both"` to have both:
+
+```
+right (default)   left
+I O P             Q W E        ↖ ↑ ↗
+K L ;             A S D   =    ← ▣ →
+, . /             Z X C        ↙ ↓ ↘
+```
+
+The tables below show the default right-hand keys. With `"left"`, read I→Q, O→W, P→E, K→A, L→S, ;→D, ,→Z, .→X, /→C.
+
+**Pick your own keys** in **Shortcuts…** (menu bar, or the button in Settings): click an action's key and press the new one. Esc cancels, ⌫ removes the key, ↺ restores the default. A key that another action already uses is refused, with that action named. Keys you pick stay as picked whatever `keyGrid` says, so you can keep half the grid on each hand. Monarch's shortcuts pause while a key is being recorded.
+
+macOS binds "Switch to Desktop 1–9" to ⌥ 1–9 on some Macs. Monarch's workspaces replace Spaces, so turn those off in System Settings › Keyboard › Keyboard Shortcuts › Mission Control.
 
 ### Snapping and layout
 
 | Shortcut | Action |
 |---|---|
-| ⌃⌥ ← / → | Left / right half, then ⅓, then ⅔ when pressed again |
-| ⌃⌥ ↑ / ↓ | Top / bottom half |
-| ⌃⌥ ↩ | Maximize |
-| ⌃⌥ C | Center (70% of the screen) |
-| ⌃⌥ U / I / J / K | Top-left / top-right / bottom-left / bottom-right quarter |
-| ⌃⌥ D / F / G | Left / center / right third |
-| ⌃⌥ E / T | Left / right two-thirds |
+| ⌥ K / ; | Left / right half, then ⅓, then ⅔ when pressed again |
+| ⌥ O / . | Top / bottom half, then ⅓, then ⅔ when pressed again |
+| ⌥ L | Maximize; on a maximized window, center it (70% of the screen) |
+| ⌥ I / P / , / / | Top-left / top-right / bottom-left / bottom-right quarter |
+| ⌃⌥ F | Center third |
+| *(no default)* | `snap.center`, and the explicit thirds `snap.leftThird`, `snap.rightThird`, `snap.leftTwoThirds`, `snap.rightTwoThirds` (⌥ L and the repeat presses above reach them) |
 | ⌃⌥⌘ 1…9 | Tile the top N windows on the screen under the mouse |
 | ⌃⌥⌘ 0 | Tile all windows on that screen |
 
@@ -99,11 +117,14 @@ These are the defaults. Every one can be changed in [the config file](#configura
 
 | Shortcut | Action |
 |---|---|
-| ⌃⌥⌘ ← / → | Move the window to the display on the left / right |
-| ⌃⌥⌘ ↩ | Move the window to the other display and maximize it |
-| ⌃⌘ F | Fill the screen without macOS full screen (press again to restore) |
-| ⌃⌥ N | Jump to the other display |
-| ⌃⌥⇧ ← / → / ↑ / ↓ | Focus the window to the left / right / above / below |
+| ⌥⇧ K / ; | Move the window to the display on the left / right |
+| ⌥⇧ L | Move the window to the other display and maximize it |
+| ⌥ F | Fill the screen without macOS full screen (press again to restore). Always edge to edge, whatever `gaps` says |
+| ⌃⌥ = / ⌃⌥ - | Grow / shrink the focused window about its center by 10% of the screen (5% per side). On an axis where one side touches a screen edge, that side stays put. Never past the screen or below 15% of it |
+| *(no default)* | `window.nudge.left` `.right` `.up` `.down`: move the focused window 40 pt, always leaving at least 100 pt of it (and its title bar) on the screen |
+| ⌃⌥⇧ K / ; / O / . | Swap places with the neighbouring window in that direction (found like directional focus); focus stays on your window. Beeps if there is none |
+| ⌥ G | Jump to the other display |
+| ⌃⌥ K / ; / O / . | Focus the window to the left / right / above / below |
 | ⌃⌥ M | Turn cross-display auto focus on or off (on by default) |
 | ⌃⌥ H | Turn same-app hover focus on or off (off by default) |
 
@@ -113,30 +134,47 @@ These are the defaults. Every one can be changed in [the config file](#configura
 |---|---|
 | ⌥ 1…9, 0 | Show workspace N on the display under the mouse (0 is workspace 10) |
 | ⌥⇧ 1…9, 0 | Send the focused window to workspace N |
-| ⌃⌥⇧ 1…9 | Send every window on the display under the mouse to workspace N (workspace 10 has no default key, since ⌃⌥⇧ 0 is taken; bind `workspace.sendAll.10` to add one) |
+| ⌃⌥⇧ 1…9, 0 | Send every window on the display under the mouse to workspace N |
+| ⌥ Tab | Back to the workspace this display showed before the current one (press again to return) |
+| ⌥⌘ Tab / ⌥⌘⇧ Tab | Next / previous workspace, like the four-finger swipe (stops at 1 and 10) |
+| *(no default)* | `workspace.moveFollow.1`…`10`: send the focused window to workspace N and switch there with it. Set `followOnSend` to make ⌥⇧ N do this too |
+| ⌥ \` | Scratchpad: bring the scratchpad window to this display (centered, focused); press again to hide it |
+| ⌥⇧ \` | Make the focused window the scratchpad window (again on it to clear). With `scratchpadApp` set, that app's first window is used until one is marked |
 | ⌃⇧ 1…9, 0 | Send every window of the focused app, from any workspace or display, to workspace N on the focused window's display |
-| ⌃⌥⇧ 0 or ⌃⌥⌘ A | Bring back all hidden windows |
-| ⌃⌥ Space | Open or close the overview |
+| ⌥⇧ R | Bring back all hidden windows |
+| ⌥⌘ Space | Open or close the overview (⌥ Space is left free for iTerm's hotkey window) |
+
+### Terminal
+
+| Shortcut | Action |
+|---|---|
+| *(no default)* | `app.terminal`: open iTerm, or bring it forward if it's running |
+| *(no default)* | `app.terminal.newWindow`: open a new iTerm window |
+
+iTerm's own hotkey usually covers this; bind the actions in `config.jsonc` if you want Monarch to do it. To use another terminal, set `terminalApp` to its bundle id (for example `com.apple.Terminal`).
 
 ### Window switcher
 
 | Shortcut | Action |
 |---|---|
 | ⌘ Tab / ⌘⇧ Tab | Next / previous window, across all workspaces and displays |
+| ⌘ W / ⌘ Q (while the switcher is open) | Close the selected window / quit its app (Finder and Monarch itself are skipped). The switcher stays open |
 | ⌘ \` / ⌘⇧ \` | Next / previous window in the current workspace only |
 
 While the switcher is open: Tab, ⇧Tab, ← and → move the selection, ↩ or releasing ⌘ picks, ⎋ cancels, and you can hover and click with the mouse.
 
 ### Overview
 
-Click a window to go to it. Click a card to switch to that workspace. Drag a window onto a card, on any display, to move it there. From the keyboard: arrows select, ⇧ ← / → moves the selected window one card, holding Space while pressing arrows carries it, ⇧ 1–9 / 0 sends it to that workspace (any number, even one without a card), 1–9 and 0 switch, ↩ goes, Esc closes.
+Click a window to go to it. Click a card to switch to that workspace. Drag a window onto a card, on any display, to move it there. From the keyboard: arrows select, ⇧ ← / → moves the selected window one card, holding Space while pressing arrows carries it, ⇧ 1–9 / 0 sends it to that workspace (any number, even one without a card), 1–9 and 0 switch, ↩ goes, Esc closes. The × on a window closes it; ⌘W closes the selected window, ⌘M minimizes it and ⌘Q quits its app, and the overview stays open.
+
+Windows on no card are listed in a panel along the bottom: minimized windows (with the workspace they were minimized from), windows of hidden apps, windows on another Space or in full screen, and windows off every screen. Click one, or press ↓ from the bottom row and then ↩, to bring it back. With one selected, hold Space and press ↑ to carry it onto the card above, or press ⇧ 1–9 / 0 to send it to that workspace. Where a minimized window opens is set by `minimizedOpen`.
 
 ### Helpers
 
 | Shortcut | Action |
 |---|---|
-| ⌃⌥ / | Show the shortcut sheet |
-| ⌃⌥⇧ R | Reload `config.json` |
+| ⌥ ? (⌥⇧ /) | Show the shortcut sheet |
+| ⌃⌥⇧ R | Reload `config.jsonc` |
 | ⌃⌥⇧ G | Show gesture status and recent swipes |
 
 ## Trackpad gestures
@@ -153,8 +191,11 @@ Click a window to go to it. Click a card to switch to that workspace. Drag a win
 
 A thumb resting on the trackpad is ignored during three- and four-finger swipes, so a resting thumb won't turn a two-finger scroll into a three-finger swipe. Tell Monarch where your thumb rests in the `gestures` section:
 
-```json
-"gestures": { "thumbArea": "left", "thumbAreaWidth": 0.33 }
+```jsonc
+"gestures": {
+  "thumbArea": "left",
+  "thumbAreaWidth": 0.33
+}
 ```
 
 - `thumbArea`: `left` (right-handed, the default), `right` (left-handed), `both` or `anywhere`.
@@ -170,30 +211,32 @@ While a three- or four-finger swipe is under way, Monarch also stops it from scr
 All settings are in one file:
 
 ```
-~/Library/Application Support/Monarch/config.json
+~/Library/Application Support/Monarch/config.jsonc
 ```
 
-Open it from the menu bar (**Open Configuration File**). After editing, press **⌃⌥⇧ R** or choose **Reload Configuration**. Monarch checks the file first: if it finds a mistake (a typo, an unknown action, two actions on the same key, a value out of range), it keeps your current settings and lists the problems in the menu. You can also check the file from a terminal:
+It's JSON with comments (JSONC), and Monarch writes it with **every setting already in it**: the settings you use are normal entries, every other one is there commented out (`//`) with its default, and a comment above each says what it accepts. To change one, remove the `//` and edit the value (and make sure the entry before it ends with a comma). `"bindings"` lists every action with its default key the same way. Monarch reads it as JSON5, so trailing commas, `/* */` comments, unquoted keys and single quotes are fine too. VS Code highlights and checks `.jsonc` files out of the box.
+
+Open it from the menu bar (**Open Configuration File**; it opens in TextEdit if no app is set for `.jsonc` files). After editing, press **⌃⌥⇧ R** or choose **Reload Configuration**. Monarch checks the file first: if it finds a mistake (a typo, an unknown action, two actions on the same key, a value out of range), it keeps your current settings and lists the problems in the menu. You can also check the file from a terminal:
 
 ```sh
 /Applications/Monarch.app/Contents/MacOS/Monarch --check-config
 ```
 
-You only need to include what you're changing. Any key you leave out keeps its default.
+Any setting that's missing or commented keeps its default. When Monarch writes the file (Settings, Shortcuts, menu toggles) it changes only the entries it sets: your comments, layout and anything else stay as they are. The previous version is kept as `config.jsonc.bak`, and a symlinked `config.jsonc` (dotfiles) stays a symlink.
 
 ### Example: change and turn off shortcuts
 
-```json
-{
-  "bindings": {
-    "snap.maximize": "ctrl+alt+m",
-    "focus.toggleCrossScreen": "ctrl+alt+shift+m",
-    "switcher.next": ""
-  }
+```jsonc
+"bindings": {
+  "snap.maximize": "ctrl+alt+m",
+  "focus.toggleCrossScreen": "ctrl+alt+shift+m",
+  "switcher.next": ""          // ⌘Tab back to macOS
 }
 ```
 
-An empty string turns a shortcut off. Above, `""` gives ⌘Tab back to macOS. Shortcuts are written as modifiers and a key joined by `+`. The modifiers are `ctrl`, `alt`, `cmd` and `shift`. The modifiers can also be written `control`, `option`/`opt`, `command` or as symbols. Keys are letters, digits, punctuation (`/` `` ` `` `-` `=` `[` `]` `;` `'` `,` `.` `\`), `left` `right` `up` `down`, `return`, `space`, `tab`, `escape`, `delete`, `home`, `end`, `pageup`, `pagedown` and `f1`…`f12`.
+The **Shortcuts…** window records keys for you.
+
+An empty string turns a shortcut off. Above, `""` gives ⌘Tab back to macOS. Shortcuts are written as modifiers and a key joined by `+`. The modifiers are `ctrl`, `alt`, `cmd` and `shift`, plus `hyper` (all four) and `meh` (`ctrl+alt+shift`). The modifiers can also be written `control`, `option`/`opt`, `command` or as symbols. Keys are letters, digits, punctuation (`/` `` ` `` `-` `=` `[` `]` `;` `'` `,` `.` `\`), `left` `right` `up` `down`, `return`, `space`, `tab`, `escape`, `delete`, `home`, `end`, `pageup`, `pagedown` and `f1`…`f12`.
 
 ### All settings
 
@@ -203,7 +246,18 @@ An empty string turns a shortcut off. Above, `""` gives ⌘Tab back to macOS. Sh
 | `crossScreenFocus` | `true` | Moving the mouse to another display focuses the window last used there |
 | `sameAppHover` | `false` | Hovering over a window of the focused app focuses it |
 | `axTimeout` | `0.25` | Seconds to wait for an app before giving up (0.05–5) |
-| `bindings` | see below | Action → shortcut |
+| `terminalApp` | `"com.googlecode.iterm2"` | Bundle id of the app `app.terminal` opens |
+| `keyGrid` | `"right"` | Which letter grid places windows: `"right"` (I O P / K L ; / , . /), `"left"` (Q W E / A S D / Z X C), or `"both"` (the left keys work too, unless something else already uses them) |
+| `fullScreen` | `"native"` | `"fill"`: when a window enters macOS full screen (green button, ⌃⌘ F, a video's full-screen button), Monarch takes it back out and fills its display instead, like ⌥ F. It stays on its workspace, in ⌘ Tab and the overview, and the other display stays usable. ⌥ F gives the old size back. Note that a browser video's full screen ends too: the video plays in a window that fills the screen |
+| `followOnSend` | `false` | ⌥⇧ N also switches the display to workspace N, with the window focused |
+| `minimizedOpen` | `"current"` | Where a minimized window opens when you pick it in the overview's bottom panel (click, or ↓ into the panel then ↩): `"current"` = on the workspace showing on the mouse's display, `"origin"` = on the workspace it was minimized from (that workspace is shown). Also in Settings |
+| `workspaceNames` | `{}` | Short names for workspaces, e.g. `{"1": "web", "2": "code"}`. Keys 1–10, 1–12 characters each. Shown in the menu bar (active workspace only, like `[1 web] 3`), under the workspace HUD, and on overview cards |
+| `gaps` | `{"outer": 0, "inner": 0}` | Points (0–100) around snapped and tiled windows: `outer` at the screen edge (below the menu bar, beside the Dock), `inner` exactly between two windows. Applies to snapping (every layout), ⌃⌥⌘ N tiling and centering (outer only); maximize gets the outer gap only, ⌥ F ignores it |
+| `dragToSnap` | `false` | Drag a window by its title bar to a screen edge or corner to snap it: left or right edge = half, top edge = maximize, corners = quarters. A preview shows where it will go; let go to snap, move away and let go to cancel. Edges between two displays don't count, nor the bottom edge alone |
+| `appRules` | `[]` | Per-app rules, see below |
+| `scratchpadApp` | `""` | Bundle id of the app the scratchpad uses while no window is marked (launched if it isn't running) |
+| `appShortcuts` | `{}` | Shortcut → bundle id of an app to open or bring forward, e.g. `{"hyper+c": "com.apple.calculator"}`. A key an action already uses is reported and skipped. Find an app's bundle id with `osascript -e 'id of app "Calculator"'` |
+| `bindings` | see above | Action → shortcut |
 | `gestures.enabled` | `true` | Trackpad gestures on or off |
 | `gestures.trigger` | `"swipe"` | Four-finger switch fires during the swipe (`swipe`) or when your fingers lift (`lift`) |
 | `gestures.threeFinger` / `fourFinger` | `0.07` / `0.10` | How far a swipe must travel to count, as a fraction of the trackpad |
@@ -213,7 +267,66 @@ An empty string turns a shortcut off. Above, `""` gives ⌘Tab back to macOS. Sh
 
 ### Action names for `bindings`
 
-`snap.left` `snap.right` `snap.top` `snap.bottom` `snap.maximize` `snap.center` `snap.topLeft` `snap.topRight` `snap.bottomLeft` `snap.bottomRight` `snap.leftThird` `snap.centerThird` `snap.rightThird` `snap.leftTwoThirds` `snap.rightTwoThirds` · `screen.moveWest` `screen.moveEast` `screen.moveNextMaximize` `window.fillToggle` · `focus.toggleCrossScreen` `focus.toggleSameAppHover` `focus.otherScreen` `focus.west` `focus.east` `focus.north` `focus.south` · `arrange.all` `arrange.1`…`arrange.9` · `switcher.next` `switcher.previous` `switcher.workspaceNext` `switcher.workspacePrevious` · `workspace.1`…`workspace.10` `workspace.move.1`…`workspace.move.10` `workspace.sendAll.1`…`workspace.sendAll.10` `workspace.gatherApp.1`…`workspace.gatherApp.10` `workspace.restoreAll` `workspace.restoreAll.alt` · `overview.toggle` · `help.show` `config.reload` `gestures.status`
+`snap.left` `snap.right` `snap.top` `snap.bottom` `snap.maximize` `snap.center` `snap.topLeft` `snap.topRight` `snap.bottomLeft` `snap.bottomRight` `snap.leftThird` `snap.centerThird` `snap.rightThird` `snap.leftTwoThirds` `snap.rightTwoThirds` · `screen.moveWest` `screen.moveEast` `screen.moveNextMaximize` `window.fillToggle` · `focus.toggleCrossScreen` `focus.toggleSameAppHover` `focus.otherScreen` `focus.west` `focus.east` `focus.north` `focus.south` · `arrange.all` `arrange.1`…`arrange.9` · `switcher.next` `switcher.previous` `switcher.workspaceNext` `switcher.workspacePrevious` · `workspace.1`…`workspace.10` `workspace.move.1`…`workspace.move.10` `workspace.sendAll.1`…`workspace.sendAll.10` `workspace.gatherApp.1`…`workspace.gatherApp.10` `workspace.moveFollow.1`…`workspace.moveFollow.10` `workspace.backAndForth` `workspace.next` `workspace.previous` `workspace.restoreAll` `workspace.restoreAll.alt` · `window.grow` `window.shrink` `window.nudge.left` `window.nudge.right` `window.nudge.up` `window.nudge.down` `window.swap.west` `window.swap.east` `window.swap.north` `window.swap.south` · `scratchpad.toggle` `scratchpad.set` · `overview.toggle` · `help.show` `config.reload` `gestures.status`
+
+### Settings window
+
+**Settings…** in the menu (⌘, while the menu is open) opens a small window with the common settings: cross-screen focus, same-app hover, follow on send, drag to snap, gaps, launch at login and the terminal app. It also has **Edit Shortcuts…**, **Edit config.jsonc…** and **Reload** buttons, and shows how many app rules and workspace names you have (those are edited in the file). Changes are written into `config.jsonc` (only the keys you changed) and applied at once. If `config.jsonc` can't be read or has an error, the window says so and writes nothing. It shows the file's current values each time it opens.
+
+### Command line
+
+Monarch's own binary doubles as a command for the running app, so you can drive it from a terminal, Raycast, Alfred, Shortcuts or a script:
+
+```sh
+monarch workspace.3            # any action name, as if you pressed its shortcut
+monarch snap.left
+monarch scratchpad.toggle
+monarch list                   # every action name
+monarch status                 # workspaces per display, as JSON
+monarch reload                 # re-read config.jsonc
+monarch --help
+```
+
+Exit codes: 0 done, 1 unknown action or error, 2 Monarch isn't running. Actions that act on "the screen under the mouse" or "the focused window" act on whatever that is when the command runs, so from a launcher that is the screen and window you were on.
+
+With Homebrew the cask puts `monarch` on your PATH. With a manual install, link it once:
+
+```sh
+sudo ln -s /Applications/Monarch.app/Contents/MacOS/Monarch /usr/local/bin/monarch
+```
+
+(Use `/opt/homebrew/bin` on Apple silicon if `/usr/local/bin` doesn't exist.) The name must be `monarch` in lower case. The command talks to the app over a private socket in `~/Library/Application Support/Monarch/` (folder `700`, socket `600`; other users are refused) and never starts a second copy of Monarch.
+
+- **Raycast:** a Script Command with the body `/usr/local/bin/monarch workspace.3` (mode `silent`), or Quicklinks calling a shell script.
+- **Alfred:** a Run Script workflow action (`/bin/zsh`) with `/usr/local/bin/monarch scratchpad.toggle`.
+- **Shortcuts:** the **Run Shell Script** action with `/usr/local/bin/monarch snap.maximize`.
+
+### App rules
+
+`appRules` is a list. Each rule names an app by bundle id and says where its **new** windows go, or that Monarch leaves it alone:
+
+```jsonc
+"appRules": [
+  { "app": "com.tinyspeck.slackmacgap", "workspace": 3, "display": "external" },
+  { "app": "com.apple.Music", "workspace": 9 },
+  { "app": "com.apple.calculator", "ignore": true }
+]
+```
+
+| Field | Meaning |
+|---|---|
+| `app` | Bundle id (required, case-insensitive) |
+| `workspace` | 1–10. Without it, the workspace showing on the target display |
+| `display` | `main` (the one with the menu bar), `builtin`, `external`, `left`, `right`, a number counted from the left (`1`, `2`), or part of the display's name. An unknown display leaves the window where it opened |
+| `ignore` | `true`: Monarch never moves the app's windows (wins over the other fields) |
+
+- Assign rules apply to windows that open after Monarch has started (including the first window of an app you launch later), not to windows already open when Monarch starts. A window counts as new only when its app announced its creation after Monarch was already watching the app (or it is the first window of an app launched less than 30 s earlier); a window that existed before and was merely read late is never moved. The window is moved without switching what you see; if its workspace is showing on that display it is just moved there. Windows Monarch itself brings back from a hidden workspace never trigger a rule.
+- An ignored app's windows stay on screen on every workspace: a workspace switch doesn't park them, and send-all, gather, ⌥⇧ N, tiling (⌃⌥⌘ N) and dragging in the overview skip them. Snapping the focused window by hand still works, and the switcher and overview still list them.
+- Only the first rule for an app is used. A rule with an empty app, a workspace outside 1–10 or nothing to do is reported in the menu and dropped.
+
+### Scratchpad
+
+Press ⌥⇧ \` on a window to make it the scratchpad window. ⌥ \` then brings it to the display under the mouse, centered at its own size, on the current workspace. Press it again to hide it; a hidden scratchpad window belongs to no workspace, so no workspace switch shows it (⌥⇧ R and quitting still bring it back). If it is showing but not focused, the key focuses it. The mark survives restarts and clears when the window closes.
 
 ## How workspaces work
 
@@ -221,14 +334,15 @@ Monarch doesn't use macOS Spaces. A window on a hidden workspace is moved just o
 
 - Switching is instant, with no animation, and each display switches on its own.
 - Workspaces are saved in `~/Library/Application Support/Monarch/workspaces.json` and survive restarts.
-- If you plug in, unplug or rearrange displays, every window is brought back so none get lost.
-- **If you quit Monarch, press ⌃⌥⇧ 0 (or ⌃⌥⌘ A) first** to bring back all hidden windows. Otherwise they stay just off-screen until Monarch runs again.
+- When a display is unplugged (and stays gone for 2 s), its windows, including the ones on its hidden workspaces, are brought onto the remaining display so none get lost. The other displays keep their workspace and parked windows. Monarch remembers the unplugged display's workspace and where each window lived. Plug the same display back in, without restarting your Mac, and its workspaces return: windows that were showing go back to their place, the ones on hidden workspaces are parked again, and a hidden scratchpad window stays hidden. Windows you closed meanwhile are dropped, and a window you sent to another workspace in the meantime stays there. Monarch learns where windows are while the displays are steady, because macOS moves a display's windows around the moment it is unplugged. Minimized windows and windows of hidden apps are not remembered.
+- Changing a display's resolution or rearranging displays forgets nothing; parked windows are parked again at the new geometry. A monitor that blinks off and on changes nothing. ⌥⇧ R brings every window back and also forgets unplugged displays.
+- **If you quit Monarch, press ⌥⇧ R first** to bring back all hidden windows. Otherwise they stay just off-screen until Monarch runs again.
 
 ## Troubleshooting
 
 **Shortcuts do nothing.** Check that Monarch is allowed under **Privacy & Security → Accessibility**. The menu shows "Accessibility: allowed" when it is. If you replaced the app with a new copy, remove Monarch from that list and add it again.
 
-**Some shortcuts don't work.** Another app may have taken them first. The menu shows "Shortcuts: N active, M taken by another app" and lists which ones. Rebind them in `config.json`.
+**Some shortcuts don't work.** Another app may have taken them first. The menu shows "Shortcuts: N active, M taken by another app" and lists which ones. Rebind them in `config.jsonc`.
 
 **My config changes don't apply.** Look for `Config:` lines in the menu, or run `Monarch --check-config`. A file with a mistake is never applied, and it's never overwritten.
 
@@ -236,7 +350,7 @@ Monarch doesn't use macOS Spaces. A window on a hidden workspace is moved just o
 
 **A two-finger scroll opens the overview.** A resting thumb is being counted as a finger. Set `thumbArea` to match the hand you use, or make `thumbAreaWidth` larger.
 
-**Windows disappeared.** Press ⌃⌥⇧ 0 or ⌃⌥⌘ A to bring back every hidden window.
+**Windows disappeared.** Press ⌥⇧ R to bring back every hidden window.
 
 **It doesn't start at login.** Run `Monarch --login-status`, then `Monarch --register-login`, and allow it under **System Settings → General → Login Items**.
 
@@ -251,7 +365,7 @@ Those snap windows. Monarch snaps windows too, and also adds workspaces, an over
 Monarch doesn't tile automatically. Windows stay where you put them until you snap or tile them. Like AeroSpace, it has its own workspaces instead of macOS Spaces, and it never asks you to turn off System Integrity Protection.
 
 **Do I need Hammerspoon?**
-No. Monarch replaces a Hammerspoon setup and runs on its own. If Hammerspoon is installed, Monarch imports its saved workspaces and gesture settings once, on the first run.
+No. Monarch replaces a Hammerspoon setup and runs on its own, and doesn't talk to Hammerspoon. The [switching guide](docs/guides/switching-to-monarch.md) maps Hammerspoon window-management setups to Monarch's shortcuts.
 
 **Does it need Screen Recording permission?**
 No. The overview and switcher show window titles and app icons, not screenshots.

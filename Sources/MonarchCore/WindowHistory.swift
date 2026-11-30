@@ -5,7 +5,7 @@ import Synchronization
 /// frames saved by the fill toggle.
 /// Guarded by a Mutex because actions for different apps run on different queues.
 public final class WindowHistory: Sendable {
-    public static let cycleWindow: Double = 1.5   // seconds; same as Hammerspoon
+    public static let cycleWindow: Double = 1.5   // seconds
 
     private struct CycleState { var key: String?; var window: UInt32 = 0; var index = 0; var time: Double = 0 }
     private struct State {

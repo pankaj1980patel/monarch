@@ -4,15 +4,47 @@ All notable changes to Monarch are listed here. Versions follow [semantic versio
 
 ## [Unreleased]
 
+### Changed
+- **Settings are in `config.jsonc`** (JSON with comments, read as JSON5; it replaces `config.json`, which isn't read any more), written with every setting in it: the ones you use are normal entries, the rest are commented out (`//`) with their default, and a comment above each lists what it accepts. `"bindings"` lists every action with its default key. Errors name the line; NaN and Infinity are refused. Monarch's own writes (Settings, Shortcuts, menu toggles) change only the entries they set, so your comments and layout stay; the previous file is kept as `config.jsonc.bak`, and a symlinked `config.jsonc` stays a symlink.
+- **New default shortcuts that fit one hand** (thumb on ⌥). ⌥ places the window, ⌥⇧ uses the other screen, ⌃⌥ focuses, ⌃⌥⇧ swaps, ⌥⌘ steps through workspaces. I O P / K L ; / , . / map to the screen: ⌥ K / ; / O / . snap left / right / top / bottom and repeat through ½ → ⅓ → ⅔ (top and bottom now cycle too), ⌥ I / P / , / / take the corners, ⌥ L maximizes and centers a maximized window, ⌥ F fills, ⌥ G jumps to the other display. Next / previous workspace is ⌥⌘ Tab / ⌥⌘⇧ Tab, the overview ⌥⌘ Space, the scratchpad ⌥ \` / ⌥⇧ \`, bring back all ⌥⇧ R, the shortcut sheet ⌥ ? (⌥⇧ /). ⌃⌥⇧ 0 now sends all windows to workspace 10. Keys set in `bindings` still win.
+- No default key any more for: center (⌥ L does it), the left / right thirds and two-thirds (repeat ⌥ K / ;; the center third keeps ⌃⌥ F), the second "bring back all" key ⌃⌥⌘ A (a macOS shortcut uses it on some Macs) and the terminal actions (iTerm's own hotkey). ⌃⌘ F goes back to macOS full screen and ⌥ Space stays free.
+- The shortcut sheet starts with a short "How the keys work" legend while the default keys are in use.
+
 ### Added
-- A tenth workspace per display, on the 0 key: ⌥ 0 shows it, ⌥⇧ 0 sends the focused window there, and 0 switches to it in the overview. Sending every window there (`workspace.sendAll.10`) has no default key, because ⌃⌥⇧ 0 still brings back all windows.
+- **Shortcuts…** window (menu bar, or Settings): click an action's key and press the new one; Esc cancels, ⌫ removes, ↺ restores the default. Keys another action uses are refused. Picked keys stay put whatever `keyGrid` says, so both hands can be mixed.
+- The config file now holds only the keys that differ from the defaults (new files, and whenever Monarch writes the whole file), so a change of defaults or of `keyGrid` reaches every other action.
+- `keyGrid` setting: `"right"` (default, I O P / K L ; / , . /), `"left"` (Q W E / A S D / Z X C), or `"both"`.
+- `fullScreen` setting: `"fill"` turns macOS full screen into Monarch's fill (⌥ F), so the window stays on its workspace, in ⌘ Tab and the overview. Off (`"native"`) by default.
+- `hyper` (⌃⌥⌘⇧) and `meh` (⌃⌥⇧) in shortcuts, e.g. `"appShortcuts": {"hyper+s": "com.apple.Safari"}`.
+- Windows in native macOS full screen stay with the workspace they were on: the overview lists them on that workspace's card, the switcher shows that workspace, ⌥⇧ N moves them to another one, and leaving full screen while another workspace shows puts them back on theirs. Auto focus no longer picks a desktop window on a screen that's showing a full-screen window.
+- The ⌘Tab switcher shows a VS Code (or Cursor, VSCodium) window's folder under its icon, with the rest of its title below.
+- App shortcuts: `appShortcuts` maps a key to an app it opens or brings forward, e.g. `{"alt+cmd+c": "com.apple.calculator"}`. They're listed under "Apps" on the shortcut sheet.
+- ⌘W and ⌘Q in the ⌘Tab switcher close the selected window and quit its app, without closing the switcher.
+- `monarch` command line: `monarch <action>` (any action but the ⌘Tab switcher's, which needs ⌘ held), `list`, `status`, `reload`, `--help`, over a private Unix socket; the Homebrew cask installs it on your PATH.
+- **Settings…** window for the common settings, with Edit config.jsonc and Reload buttons.
+- `gaps` setting (`outer`, `inner`, 0–100 pt) for snapping, tiling and centering.
+- ⌃⌥ = / ⌃⌥ - grow and shrink the focused window; `window.nudge.*` actions (no default key) move it 40 pt.
+- ⌃⌥⇧ K / ; / O / . swap the focused window with its neighbour.
+- `dragToSnap` setting: drag a window to a screen edge or corner to snap it, with a preview.
+- `appRules` setting: send the new windows of an app to a workspace and display (`display`: main, builtin, external, left, right, a number or a name), or mark an app `ignore` so Monarch never parks, sends, gathers or tiles its windows (they stay on every workspace).
+- Scratchpad: ⌥⇧ \` marks the focused window, ⌥ \` shows it centered on the current display and workspace, hides it, or focuses it. Optional `scratchpadApp` bundle id for when no window is marked.
+- ⌥ Tab goes back to the workspace the display showed before (and again to return); ⌥⌘ Tab / ⌥⌘⇧ Tab step to the next / previous workspace like the four-finger swipe.
+- `followOnSend` setting, and `workspace.moveFollow.1`…`10` actions (no default key): send the focused window to workspace N and switch there with it.
+- `workspaceNames` setting: short names (up to 12 characters) for workspaces, shown in the menu bar for the active workspace, in the workspace HUD, on overview cards and to VoiceOver.
+- A tenth workspace per display, on the 0 key: ⌥ 0 shows it, ⌥⇧ 0 sends the focused window there, and 0 switches to it in the overview. ⌃⌥⇧ 0 sends every window there.
 - ⌃⇧ 1…9, 0 gathers every window of the focused app, from any workspace or display, onto workspace N of the focused window's display.
-- ⌃⌥⌘ A: a second key for bringing back all hidden windows.
 - A log at `~/Library/Logs/Monarch/monarch.log`, and **Save Diagnostics Report…** and **Open Log Folder** in the menu.
 - MIT license, contributing guide, issue templates.
 - Guide for people coming from Rectangle, AeroSpace, yabai and Hammerspoon.
 - Homebrew cask (`brew install --cask pankaj1980patel/monarch/monarch`).
 - `scripts/build-app.sh --release`: universal (Apple silicon + Intel) build packaged as a zip, with optional Developer ID signing and notarization.
+
+### Removed
+- The Hammerspoon integration: the handoff notifications, the command bridge, the one-time import of Hammerspoon's saved workspaces and gesture settings, and the mirroring of `workspaces.json`. Existing `workspaces.json` files still load. The menu item "Monarch Enabled" is now "Shortcuts Enabled" (off pauses all of Monarch's shortcuts; the `snappingEnabled` setting is unchanged).
+
+### Fixed
+- Unplugging a display no longer resets every display to workspace 1 and brings every parked window back: only that display's windows move onto the remaining one, and the other displays keep their workspaces. Plugging the same display back restores its workspaces, windows and scratchpad. A resolution change or rearrangement keeps all state.
+- Switcher shows a hidden scratchpad window as "scratchpad" instead of workspace 0. App rules now also apply to the first window of an app launched while Monarch is running.
 
 ## [0.1.0] - 2026-11-25
 

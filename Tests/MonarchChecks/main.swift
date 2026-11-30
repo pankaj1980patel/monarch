@@ -112,6 +112,9 @@ struct ShortcutTests {
         expect(Shortcut("ctrl+cmd+f")?.keyCode == 3)
     }
 
+    static let unbound: [Action] = [.center, .leftThird, .rightThird, .leftTwoThirds, .rightTwoThirds,
+                                    .restoreAllWindowsAlt, .openTerminal, .newTerminalWindow]
+
     func rejectsBadInput() {
         expect(Shortcut("ctrl+alt") == nil)
         expect(Shortcut("ctrl+a+b") == nil)
@@ -120,9 +123,11 @@ struct ShortcutTests {
 
     func everyDefaultParsesAndIsUnique() {
         let parsed = Action.allCases.compactMap { Shortcut($0.defaultShortcut) }
-        // Only send-all-to-10 has no default key (⌃⌥⇧ 0 brings back all windows).
-        expect(Action.allCases.filter { $0.defaultShortcut.isEmpty } == [.sendAllToWorkspace10])
-        expect(parsed.count == Action.allCases.count - 1)
+        // No default key: moveFollow, nudge, center and the explicit thirds (⌥ S and the ⌥ W/A/D/X
+        // cycles reach them), the second restore key, and the terminal (iTerm has its own hotkey).
+        expect(Set(Action.allCases.filter { $0.defaultShortcut.isEmpty })
+               == Set(Self.unbound + Action.allCases.filter { $0.moveFollowWorkspace != nil || $0.nudgeDirection != nil }))
+        expect(parsed.count == Action.allCases.count - 22)
         expect(Set(parsed).count == parsed.count)
     }
 }
@@ -135,7 +140,7 @@ struct ConfigurationTests {
         expect(errors.isEmpty)
         expect(b.first { $0.0 == .snapLeft }?.1 == Shortcut("ctrl+cmd+left"))
         expect(!b.contains { $0.0 == .center })                    // "" disables
-        expect(b.count == Action.allCases.count - 2)                // and send-all-to-10 has no default
+        expect(b.count == Action.allCases.count - 22)               // 22 actions have no default (center among them)
         expect(c.axTimeout == 0.25 && c.snappingEnabled)
     }
 
@@ -165,7 +170,7 @@ struct FocusTests {
     let onLG = CGRect(x: 100, y: 100, width: 800, height: 600)
     let onLG2 = CGRect(x: 1200, y: 100, width: 800, height: 600)
     let onMac = CGRect(x: 600, y: 1500, width: 700, height: 500)
-    // Hammerspoon parks hidden-workspace windows past the MacBook's bottom-right corner.
+    // Hidden-workspace windows are parked past the MacBook's bottom-right corner.
     let parked = CGRect(x: 1999, y: 2310, width: 700, height: 500)
 
     func testUsableExcludesParkedMinimizedHidden() {
@@ -278,22 +283,17 @@ struct SwitcherTests {
         expect(SwitcherLogic.move(3, by: 1, count: 4) == 0 && SwitcherLogic.move(0, by: -1, count: 4) == 3)
     }
 
-    func testWorkspaceSnapshotParsesHammerspoonState() {
-        let plist: [String: Any] = [
-            "active": ["LG-UUID": NSNumber(value: 1), "MAC-UUID": NSNumber(value: 3)],
-            "hidden": ["6140": ["ws": NSNumber(value: 1), "scr": "MAC-UUID", "x": NSNumber(value: 10),
-                                "y": NSNumber(value: 20), "w": NSNumber(value: 800), "h": NSNumber(value: 600),
-                                "z": NSNumber(value: 2), "px": NSNumber(value: 1999), "py": NSNumber(value: 2310)],
-                       "junk": ["ws": NSNumber(value: 2)]],
-        ]
-        let w = WorkspaceState(hammerspoon: plist)
+    func testWorkspaceStateLookups() throws {
+        // The saved file's shape (field names are the workspaces.json format).
+        let json = #"{"active":{"LG-UUID":1,"MAC-UUID":3},"hidden":{"6140":{"ws":1,"scr":"MAC-UUID","x":10,"y":20,"w":800,"h":600,"z":2,"px":1999,"py":2310}}}"#
+        let w = try JSONDecoder().decode(WorkspaceState.self, from: Data(json.utf8))
         expect(w.active["MAC-UUID"] == 3)
         expect(w.hidden.count == 1 && w.parked(6140)?.ws == 1 && w.parked(6140)?.relativeFrame == CGRect(x: 10, y: 20, width: 800, height: 600))
         expect(w.parked(6140)?.px == 1999 && w.parked(6140)?.z == 2)
         expect(w.workspace(of: 6140, displayUUID: "").number == 1 && !w.workspace(of: 6140, displayUUID: "").shown)
         expect(w.workspace(of: 42, displayUUID: "MAC-UUID") == (3, true))
         expect(w.workspace(of: 42, displayUUID: "UNKNOWN") == (1, true))
-        expect(WorkspaceState(hammerspoon: [:]).hidden.isEmpty)
+        expect(WorkspaceState().hidden.isEmpty)
     }
 }
 
@@ -392,10 +392,6 @@ struct OverviewTests {
         expect(OverviewModel.move(S(screen: 0, card: 0, row: 0), dx: -1, dy: 0, cards: cards, rows: rows, cols: cols) == S(screen: 0, card: 0, row: 0))
     }
 
-    func testBridgeParsing() {
-        // (exercised through Action defaults here; the app parses the same command words)
-        expect(Shortcut(Action.toggleOverview.defaultShortcut) == Shortcut("ctrl+alt+space"))
-    }
 }
 
 struct GestureTests {
@@ -506,12 +502,10 @@ struct GestureTests {
         expect(!InteractiveDecision.complete(progress: 0.8, velocity: -3))    // flick back
     }
 
-    func testConfigDecodingAndHammerspoonImport() throws {
-        let cfg: [String: Any] = ["algo": "net", "guard": "0.05", "ratio": 1, "sw3": "0.02", "sw4": "0.03", "trigger": "lift"]
-        let g = GestureConfig(hammerspoon: cfg)
-        expect(g.trigger == .lift && g.ratio == 1)
-        expect(g.threeFinger == 0.07 && g.fourFinger == 0.10 && g.clickGuard == 0.35)
-        // An older config.json without the new keys keeps its values and gets defaults for the rest.
+    func testConfigDecoding() throws {
+        let g = GestureConfig()
+        expect(g.trigger == .swipe && g.threeFinger == 0.07 && g.fourFinger == 0.10 && g.clickGuard == 0.35)
+        // A config without the new keys keeps its values and gets defaults for the rest.
         let old = try JSONDecoder().decode(GestureConfig.self, from: Data(#"{"threeFinger":0.02,"trigger":"lift"}"#.utf8))
         expect(old.threeFinger == 0.02 && old.trigger == .lift && old.lockDistance == 0.012 && old.overviewTravel == 0.18)
     }
@@ -526,10 +520,10 @@ struct Step9Tests {
         let rows = all.flatMap(\.rows)
         expect(rows.contains { $0.keys == "⌥ 1…9, 0" })                 // 0 = workspace 10
         expect(rows.contains { $0.keys == "⌥⇧ 1…9, 0" })
-        expect(rows.contains { $0.keys == "⌃⌥⇧ 1…9" })                  // no send-all-to-10 key
+        expect(rows.contains { $0.keys == "⌃⌥⇧ 1…9, 0" })
         expect(rows.contains { $0.keys == "⌃⌥⌘ 1…9" })
         expect(rows.contains { $0.text.hasSuffix("[ON]") } && rows.contains { $0.text.hasSuffix("[OFF]") })
-        expect(rows.contains { $0.keys == "⌃⌥ /" } && !rows.contains { $0.keys == "⌃⌥ 1" })
+        expect(rows.contains { $0.keys == "⌥⇧ /" } && !rows.contains { $0.keys == "⌥ 1" })
         // A disabled action disappears; without gestures the gesture rows go.
         b[.showHelp] = nil
         let fewer = HelpSheet.sections(bindings: b, states: .init(cross: true, hover: true), gestures: false).flatMap(\.rows)
@@ -572,7 +566,7 @@ run("ArrangeTests.testColumnCounts") { ArrangeTests().testColumnCounts() }
 run("ArrangeTests.testFramesTileExactly") { ArrangeTests().testFramesTileExactly() }
 run("SwitcherTests.testOrderFocusedThenMRUThenZThenOthers") { SwitcherTests().testOrderFocusedThenMRUThenZThenOthers() }
 run("SwitcherTests.testQuickTapTogglesLastTwo") { SwitcherTests().testQuickTapTogglesLastTwo() }
-run("SwitcherTests.testWorkspaceSnapshotParsesHammerspoonState") { SwitcherTests().testWorkspaceSnapshotParsesHammerspoonState() }
+run("SwitcherTests.testWorkspaceStateLookups") { try SwitcherTests().testWorkspaceStateLookups() }
 run("WorkspaceTests.testUsedIncomingAndMenu") { WorkspaceTests().testUsedIncomingAndMenu() }
 run("WorkspaceTests.testStateRoundTripsAsJSON") { try WorkspaceTests().testStateRoundTripsAsJSON() }
 run("WorkspaceTests.testParkingSpotsAndOverlap") { WorkspaceTests().testParkingSpotsAndOverlap() }
@@ -581,7 +575,6 @@ run("WorkspaceTests.testActionNumbers") { WorkspaceTests().testActionNumbers() }
 run("OverviewTests.testCardsActivePlusAndOrder") { OverviewTests().testCardsActivePlusAndOrder() }
 run("OverviewTests.testLayoutColumnsAndFit") { OverviewTests().testLayoutColumnsAndFit() }
 run("OverviewTests.testSelectionMoves") { OverviewTests().testSelectionMoves() }
-run("OverviewTests.testBridgeParsing") { OverviewTests().testBridgeParsing() }
 run("GestureTests.testSwipeUpLocksCrossesEndsOnce") { GestureTests().testSwipeUpLocksCrossesEndsOnce() }
 run("GestureTests.testDirectionLockSurvivesWobbleAndReversal") { GestureTests().testDirectionLockSurvivesWobbleAndReversal() }
 run("GestureTests.testFourFingerHorizontalAndDiagonalRejected") { GestureTests().testFourFingerHorizontalAndDiagonalRejected() }
@@ -590,7 +583,7 @@ run("GestureTests.testFiveFingersCancelAndResetRecovers") { GestureTests().testF
 run("GestureTests.testRepeatedGesturesEachActOnce") { GestureTests().testRepeatedGesturesEachActOnce() }
 run("GestureTests.testSlowSwipeHasLowVelocity") { GestureTests().testSlowSwipeHasLowVelocity() }
 run("GestureTests.testInteractiveDecision") { GestureTests().testInteractiveDecision() }
-run("GestureTests.testConfigDecodingAndHammerspoonImport") { try GestureTests().testConfigDecodingAndHammerspoonImport() }
+run("GestureTests.testConfigDecoding") { try GestureTests().testConfigDecoding() }
 run("Step9Tests.testHelpSheetUsesLiveBindingsAndBalancesColumns") { Step9Tests().testHelpSheetUsesLiveBindingsAndBalancesColumns() }
 run("Step9Tests.testHelpShortcutParses") { Step9Tests().testHelpShortcutParses() }
 run("GestureRegressionTests.testMinimumLockRatioFloor") { GestureRegressionTests().testMinimumLockRatioFloor() }
@@ -612,7 +605,6 @@ run("GestureRegressionTests.testMoreThanTenTouchesDoNotCrash") { GestureRegressi
 run("GestureRegressionTests.testFourFingerHorizontalOnly") { GestureRegressionTests().testFourFingerHorizontalOnly() }
 run("GestureRegressionTests.testConfigDefaultsAndThreshold") { GestureRegressionTests().testConfigDefaultsAndThreshold() }
 run("GestureRegressionTests.testConfigDecoding") { try GestureRegressionTests().testConfigDecoding() }
-run("GestureRegressionTests.testHammerspoonImportValueTypes") { GestureRegressionTests().testHammerspoonImportValueTypes() }
 run("GestureRegressionTests.testInteractiveDecisionBoundaries") { GestureRegressionTests().testInteractiveDecisionBoundaries() }
 run("SwitcherRegressionTests.testDedupAndFilters") { SwitcherRegressionTests().testDedupAndFilters() }
 run("SwitcherRegressionTests.testMaxItemsCap") { SwitcherRegressionTests().testMaxItemsCap() }
@@ -624,7 +616,6 @@ run("WorkspaceRegressionTests.testIncomingOrderAndFilters") { WorkspaceRegressio
 run("WorkspaceRegressionTests.testUsedAndMenuTitle") { WorkspaceRegressionTests().testUsedAndMenuTitle() }
 run("WorkspaceRegressionTests.testJSONRoundTripWithOptionalParkPoint") { try WorkspaceRegressionTests().testJSONRoundTripWithOptionalParkPoint() }
 run("WorkspaceRegressionTests.testParkedWindowRelativeFrame") { WorkspaceRegressionTests().testParkedWindowRelativeFrame() }
-run("WorkspaceRegressionTests.testHammerspoonImportShape") { WorkspaceRegressionTests().testHammerspoonImportShape() }
 run("WorkspaceRegressionTests.testParkingSpots") { WorkspaceRegressionTests().testParkingSpots() }
 run("WorkspaceRegressionTests.testOverlapsOtherThresholds") { WorkspaceRegressionTests().testOverlapsOtherThresholds() }
 run("WorkspaceRegressionTests.testIsAtParkTolerance") { WorkspaceRegressionTests().testIsAtParkTolerance() }
@@ -708,6 +699,22 @@ run("DiscoveryRetryTests.testBackoffThenGiveUp") { DiscoveryRetryTests().testBac
 run("DiscoveryRetryTests.testResubscribeAtMostEveryTenSeconds") { DiscoveryRetryTests().testResubscribeAtMostEveryTenSeconds() }
 run("CardBitmapTests.testBitmapCoversOnlyDrawnRows") { CardBitmapTests().testBitmapCoversOnlyDrawnRows() }
 run("CardBitmapTests.testNeverTallerThanTheCard") { CardBitmapTests().testNeverTallerThanTheCard() }
+run("OthersStripTests.testNothingToShowKeepsTheGrid") { OthersStripTests().testNothingToShowKeepsTheGrid() }
+run("OthersStripTests.testOneRowThenTwoInsideTheScreen") { OthersStripTests().testOneRowThenTwoInsideTheScreen() }
+run("OthersStripTests.testEveryWindowReachableByPaging") { OthersStripTests().testEveryWindowReachableByPaging() }
+run("MinimizedOriginTests.testSettingDefaultsToCurrent") { MinimizedOriginTests().testSettingDefaultsToCurrent() }
+run("MinimizedOriginTests.testRecordedOnceForgottenWhenBack") { MinimizedOriginTests().testRecordedOnceForgottenWhenBack() }
+run("MinimizedOriginTests.testAsleepEntryWins") { MinimizedOriginTests().testAsleepEntryWins() }
+run("MinimizedOriginTests.testSurvivesSaveDroppedOnNewBoot") { MinimizedOriginTests().testSurvivesSaveDroppedOnNewBoot() }
+run("SwitcherMinimizedTests.testLastMostRecentFirst") { SwitcherMinimizedTests().testLastMostRecentFirst() }
+run("SwitcherMinimizedTests.testRoomEvenWhenTheListIsFull") { SwitcherMinimizedTests().testRoomEvenWhenTheListIsFull() }
+run("SwitcherMinimizedTests.testNoMinimizedChangesNothing") { SwitcherMinimizedTests().testNoMinimizedChangesNothing() }
+run("OverviewCloseButtonTests.testRowButtonInsideItsRowOnly") { OverviewCloseButtonTests().testRowButtonInsideItsRowOnly() }
+run("OverviewCloseButtonTests.testTileButtonInsideTheTile") { OverviewCloseButtonTests().testTileButtonInsideTheTile() }
+run("WindowLabelTests.testFolderInsteadOfAppName") { WindowLabelTests().testFolderInsteadOfAppName() }
+run("WindowLabelTests.testTrailingAppNameIsNotTheFolder") { WindowLabelTests().testTrailingAppNameIsNotTheFolder() }
+run("WindowLabelTests.testNoFolderKeepsAppName") { WindowLabelTests().testNoFolderKeepsAppName() }
+run("WindowLabelTests.testOtherAppsUnchanged") { WindowLabelTests().testOtherAppsUnchanged() }
 run("FastWorkspaceSwitchTests.testSecondSwitchBeforeTheFirstLandsKeepsWindowsOnTheirWorkspaces") { FastWorkspaceSwitchTests().testSecondSwitchBeforeTheFirstLandsKeepsWindowsOnTheirWorkspaces() }
 run("FastWorkspaceSwitchTests.testRapidRoundTrip") { FastWorkspaceSwitchTests().testRapidRoundTrip() }
 run("FastWorkspaceSwitchTests.testSlowSwitchesStillWork") { FastWorkspaceSwitchTests().testSlowSwitchesStillWork() }
@@ -801,7 +808,7 @@ run("LogTests.testLineFormatIsOneLine") { LogTests().testLineFormatIsOneLine() }
 run("LogTests.testRotation") { LogTests().testRotation() }
 run("TenthWorkspaceTests.testPlusCardOffersWorkspace10") { TenthWorkspaceTests().testPlusCardOffersWorkspace10() }
 run("TenthWorkspaceTests.testZeroKeysAndHelp") { TenthWorkspaceTests().testZeroKeysAndHelp() }
-run("TenthWorkspaceTests.testCtrlOptionCmdABringsBackAll") { TenthWorkspaceTests().testCtrlOptionCmdABringsBackAll() }
+run("TenthWorkspaceTests.testSecondRestoreKeyIsUnboundByDefault") { TenthWorkspaceTests().testSecondRestoreKeyIsUnboundByDefault() }
 run("TenthWorkspaceTests.testStateAcceptsWorkspace10") { try TenthWorkspaceTests().testStateAcceptsWorkspace10() }
 run("AppGatherTests.testVSCodeFromWorkspace2ComesToTheShowingWorkspace1") { AppGatherTests().testVSCodeFromWorkspace2ComesToTheShowingWorkspace1() }
 run("AppGatherTests.testGatherOnAHiddenWorkspaceParksThemAll") { AppGatherTests().testGatherOnAHiddenWorkspaceParksThemAll() }
@@ -828,5 +835,65 @@ run("SimulationFindingsTests.testOperationsWaitForDiscovery") { SimulationFindin
 run("OverviewDigitTests.testDigitKeyCodes") { OverviewDigitTests().testDigitKeyCodes() }
 run("OverviewDigitTests.testShiftDigitSendsSelectedWindow") { OverviewDigitTests().testShiftDigitSendsSelectedWindow() }
 run("NewWindowFocusTests.testNeverUsedFrontWindowBeatsLastUsed") { NewWindowFocusTests().testNeverUsedFrontWindowBeatsLastUsed() }
+run("TerminalKeyTests.testDefaultsAndNoClash") { TerminalKeyTests().testDefaultsAndNoClash() }
+run("TerminalKeyTests.testTerminalAppSetting") { try TerminalKeyTests().testTerminalAppSetting() }
+run("WorkspaceNavigationTests.testPreviousTracking") { WorkspaceNavigationTests().testPreviousTracking() }
+run("WorkspaceNavigationTests.testPersistence") { try WorkspaceNavigationTests().testPersistence() }
+run("WorkspaceNavigationTests.testStepStopsAtEnds") { WorkspaceNavigationTests().testStepStopsAtEnds() }
+run("WorkspaceNavigationTests.testParsersAndDefaults") { WorkspaceNavigationTests().testParsersAndDefaults() }
+run("WorkspaceNavigationTests.testSettingsDecodeAndValidate") { try WorkspaceNavigationTests().testSettingsDecodeAndValidate() }
+run("WorkspaceNavigationTests.testMenuTitleWithNames") { WorkspaceNavigationTests().testMenuTitleWithNames() }
+run("WorkspaceNavigationTests.testHelpRows") { WorkspaceNavigationTests().testHelpRows() }
+run("AppRuleAndScratchpadTests.testRuleValidationAndMatching") { try AppRuleAndScratchpadTests().testRuleValidationAndMatching() }
+run("AppRuleAndScratchpadTests.testDisplaySelectors") { AppRuleAndScratchpadTests().testDisplaySelectors() }
+run("AppRuleAndScratchpadTests.testPlacement") { AppRuleAndScratchpadTests().testPlacement() }
+run("AppRuleAndScratchpadTests.testScratchpadLogic") { try AppRuleAndScratchpadTests().testScratchpadLogic() }
+run("AppLaunchWindowTests.testDiscoveredWindowsAreNewOnlyForLaunchedApps") { AppLaunchWindowTests().testDiscoveredWindowsAreNewOnlyForLaunchedApps() }
+run("WindowHandlingTests.testGapsConfig") { try WindowHandlingTests().testGapsConfig() }
+run("WindowHandlingTests.testSnapGaps") { WindowHandlingTests().testSnapGaps() }
+run("WindowHandlingTests.testArrangeGaps") { WindowHandlingTests().testArrangeGaps() }
+run("WindowHandlingTests.testGrowShrinkNudge") { WindowHandlingTests().testGrowShrinkNudge() }
+run("WindowHandlingTests.testSwapAndKeys") { WindowHandlingTests().testSwapAndKeys() }
+run("WindowHandlingTests.testDragSnapZones") { WindowHandlingTests().testDragSnapZones() }
+run("DisplayUnplugTests.testUnplugOnlyTouchesThatDisplay") { DisplayUnplugTests().testUnplugOnlyTouchesThatDisplay() }
+run("DisplayUnplugTests.testReplugRestoresWorkspacesAndWindows") { try DisplayUnplugTests().testReplugRestoresWorkspacesAndWindows() }
+run("DisplayUnplugTests.testReplugDropsClosedWindows") { DisplayUnplugTests().testReplugDropsClosedWindows() }
+run("DisplayUnplugTests.testResolutionChangeAndClassification") { DisplayUnplugTests().testResolutionChangeAndClassification() }
+run("DisplayUnplugTests.testBootChangeDropsSnapshotsAndLaunchKeepsThem") { try DisplayUnplugTests().testBootChangeDropsSnapshotsAndLaunchKeepsThem() }
+run("DisplayUnplugTests.testShownCacheTracksLatestDisplay") { DisplayUnplugTests().testShownCacheTracksLatestDisplay() }
+run("CommandLineAndSettingsTests.testInvocationDetection") { CommandLineAndSettingsTests().testInvocationDetection() }
+run("CommandLineAndSettingsTests.testParseAndReply") { CommandLineAndSettingsTests().testParseAndReply() }
+run("CommandLineAndSettingsTests.testStatusJSON") { try CommandLineAndSettingsTests().testStatusJSON() }
+run("CommandLineAndSettingsTests.testSwitcherRemoval") { CommandLineAndSettingsTests().testSwitcherRemoval() }
+run("CommandLineAndSettingsTests.testPatchWithValues") { try CommandLineAndSettingsTests().testPatchWithValues() }
+run("AppShortcutTests.testDecodeAndResolve") { try AppShortcutTests().testDecodeAndResolve() }
+run("AppShortcutTests.testBadEntriesReportedAndDropped") { try AppShortcutTests().testBadEntriesReportedAndDropped() }
+run("AppShortcutTests.testSameKeyWrittenTwoWays") { try AppShortcutTests().testSameKeyWrittenTwoWays() }
+run("OneHandLayoutTests.testHyperAndMeh") { OneHandLayoutTests().testHyperAndMeh() }
+run("OneHandLayoutTests.testKeyboardIsTheScreen") { OneHandLayoutTests().testKeyboardIsTheScreen() }
+run("OneHandLayoutTests.testMaximizeThenCenter") { OneHandLayoutTests().testMaximizeThenCenter() }
+run("OneHandLayoutTests.testHelpLegendOnlyForDefaultKeys") { try OneHandLayoutTests().testHelpLegendOnlyForDefaultKeys() }
+run("OneHandLayoutTests.testLeftGridSetting") { try OneHandLayoutTests().testLeftGridSetting() }
+run("OneHandLayoutTests.testBothGridsSetting") { try OneHandLayoutTests().testBothGridsSetting() }
+run("OneHandLayoutTests.testRectangleKeysBlockFromTheGuideIsValid") { try OneHandLayoutTests().testRectangleKeysBlockFromTheGuideIsValid() }
+run("OneHandLayoutTests.testFullScreenSetting") { try OneHandLayoutTests().testFullScreenSetting() }
+run("OneHandLayoutTests.testCatalogListsEveryActionOnce") { OneHandLayoutTests().testCatalogListsEveryActionOnce() }
+run("OneHandLayoutTests.testRecordedKeyRoundTrips") { OneHandLayoutTests().testRecordedKeyRoundTrips() }
+run("OneHandLayoutTests.testOwnerOfAKey") { try OneHandLayoutTests().testOwnerOfAKey() }
+run("OneHandLayoutTests.testPickedKeysSurviveTheGrid") { try OneHandLayoutTests().testPickedKeysSurviveTheGrid() }
+run("OneHandLayoutTests.testFileKeepsOnlyCustomKeysAndResetRemoves") { try OneHandLayoutTests().testFileKeepsOnlyCustomKeysAndResetRemoves() }
+run("FullScreenWorkspaceTests.testOwnershipIsKeptAndForgotten") { FullScreenWorkspaceTests().testOwnershipIsKeptAndForgotten() }
+run("FullScreenWorkspaceTests.testSavedAndOlderFilesLoad") { try FullScreenWorkspaceTests().testSavedAndOlderFilesLoad() }
+run("FullScreenWorkspaceTests.testArrival") { FullScreenWorkspaceTests().testArrival() }
+run("FullScreenWorkspaceTests.testOverviewCardsListFullScreenWindowsUnderTheirWorkspace") { FullScreenWorkspaceTests().testOverviewCardsListFullScreenWindowsUnderTheirWorkspace() }
+run("WindowTitleTests.testEditorTitles") { WindowTitleTests().testEditorTitles() }
+run("JSONCEditTests.testOnlyTheChangedEntryMoves") { JSONCEditTests().testOnlyTheChangedEntryMoves() }
+run("JSONCEditTests.testCommentedDefaultIsSwitchedOn") { try JSONCEditTests().testCommentedDefaultIsSwitchedOn() }
+run("JSONCEditTests.testBindingsEditedOneLineAtATime") { try JSONCEditTests().testBindingsEditedOneLineAtATime() }
+run("JSONCEditTests.testMissingKeyGoesAtTheEnd") { try JSONCEditTests().testMissingKeyGoesAtTheEnd() }
+run("JSONCEditTests.testWholeTemplateEditsInPlace") { try JSONCEditTests().testWholeTemplateEditsInPlace() }
+run("ConfigTemplateTests.testErrorsNameTheLine") { ConfigTemplateTests().testErrorsNameTheLine() }
+run("ConfigTemplateTests.testTemplateDocumentsEverythingAndRoundTrips") { try ConfigTemplateTests().testTemplateDocumentsEverythingAndRoundTrips() }
+run("ConfigTemplateTests.testCommentedDefaultsFollowTheKeyGrid") { try ConfigTemplateTests().testCommentedDefaultsFollowTheKeyGrid() }
 print("\n\(checks) checks, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

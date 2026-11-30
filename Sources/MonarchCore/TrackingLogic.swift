@@ -71,6 +71,14 @@ public enum FillToggle {
     }
 }
 
+/// ⌥ S: maximize, or center a window that is already maximized. Decided by where the window
+/// is now (not by repeat timing), so every press visibly does something.
+public enum MaximizeToggle {
+    public static func target(current: CGRect, maximized: CGRect, centered: CGRect) -> CGRect {
+        Geometry.nearlyEqual(current, maximized, tolerance: 4) ? centered : maximized
+    }
+}
+
 /// How App Exposé is triggered: the Dock's own notification, or, once that has been seen
 /// not to work and the user's keyboard shortcut did, the shortcut directly.
 public struct AppExposeTrigger: Sendable {

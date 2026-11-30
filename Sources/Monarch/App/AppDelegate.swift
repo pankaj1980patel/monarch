@@ -4,28 +4,34 @@ import MonarchCore
 import ServiceManagement
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SettingsHost {
     private let perf = PerformanceMonitor()
+    private var spaceObserver: NSObjectProtocol?
     private let displays = DisplayManager()
     private let engine = WindowEngine()
     private let hotkeys = HotkeyManager()
     private let permissions = PermissionsManager()
     private let toast = Toast()
+    private lazy var launcher = AppLauncher(toast: toast)
+    private lazy var appOpener = AppOpener(toast: toast)
+    private lazy var dragSnap = DragSnapController(engine: engine, displays: displays)
     private lazy var snap = SnapManager(engine: engine, displays: displays, perf: perf)
     private lazy var autoFocus = AutoFocusManager(engine: engine, displays: displays, perf: perf, toast: toast)
-    private let bridge = HammerspoonBridge()
-    private lazy var workspaces = WorkspaceManager(engine: engine, displays: displays, perf: perf, bridge: bridge)
+    private lazy var workspaces = WorkspaceManager(engine: engine, displays: displays, perf: perf)
     private lazy var overview = OverviewController(engine: engine, displays: displays, workspaces: workspaces,
-                                                   perf: perf, bridge: bridge)
+                                                   perf: perf)
     private lazy var gestures = GestureController(config: config.gestures ?? GestureConfig(), workspaces: workspaces,
                                                   overview: overview, perf: perf)
     private let sheet = SheetPanel()
     private lazy var switcher = SwitcherController(engine: engine, displays: displays, autoFocus: autoFocus,
                                                    hotkeys: hotkeys, workspaces: workspaces, perf: perf)
 
+    private let commandServer = CommandServer()
+    private lazy var settingsWindow = SettingsWindow(host: self)
+    private lazy var shortcutsWindow = ShortcutsWindow(host: self)
     private var config = AppConfiguration()
     private var configErrors: [String] = []
-    /// False while running on defaults because config.json couldn't be used: nothing may be
+    /// False while running on defaults because config.jsonc couldn't be used: nothing may be
     /// saved over the user's file until a reload succeeds.
     private var configWritable = true
     private var bindingErrors: [String] = []
@@ -43,24 +49,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let first = configErrors.first {
             let more = configErrors.count > 1 ? " (+\(configErrors.count - 1) more in the menu)" : ""
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-                MainActor.assumeIsolated { self?.toast.show("config.json: \(first)" + more, seconds: 3) }
+                MainActor.assumeIsolated { self?.toast.show("config.jsonc: \(first)" + more, seconds: 3) }
             }
         }
 
         SystemSwitcher.installCrashGuard()
         hotkeys.install()
+        hotkeys.appHandler = { [unowned self] bundleID in
+            guard permissions.isTrusted else { permissions.prompt(); return }
+            appOpener.open(bundleID: bundleID)
+        }
         hotkeys.handler = { [unowned self] action, time in
             guard permissions.isTrusted else { permissions.prompt(); return }
             if action.isSwitcherAction {
                 if overview.isOpen { overview.close() }          // one overlay at a time
                 switcher.perform(action, eventTime: time)
             }
-            else if action.isWorkspaceAction { workspaces.perform(action, eventTime: time) }
+            else if action.isWorkspaceAction || action.isScratchpadAction { workspaces.perform(action, eventTime: time) }
             else if action == .toggleOverview { overview.toggle(eventTime: time) }
-            else if action.isFocusAction { autoFocus.perform(action, eventTime: time) }
+            else if action.isFocusAction || action.isSwapAction { autoFocus.perform(action, eventTime: time) }
             else if action == .showHelp { showHelp() }
             else if action == .gestureStatus { showGestureStatus() }
             else if action == .reloadConfig { reload() }
+            else if action.isTerminalAction { launcher.perform(action, bundleID: config.terminalApp) }
             else { snap.perform(action, eventTime: time) }
         }
         autoFocus.onToggle = { [unowned self] cross, hover in
@@ -71,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         displays.onChange = { [unowned self] in
             autoFocus.displaysChanged()
             workspaces.displaysChanged()
+            dragSnap.displaysChanged()
             overview.displaysChanged()
             updateStatusTitle()
         }
@@ -82,30 +94,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // Monarch is focusing it (⌥ N, swipe, overview, Dock reveal): it's the most recent
             // window now, even while it's still coming back from off screen.
             autoFocus.noteFocusing(id)
-            WindowFocuser.focus(id, of: app, perf: perf, metric: metric, since: start)
+            WindowFocuser.focus(id, of: app, perf: perf, metric: metric, since: start,
+                                otherSpace: engine.needsSpaceSwitch(to: id, displays: displays.displays))
         }
         workspaces.onChange = { [unowned self] in updateStatusTitle(); overview.refreshIfOpen() }
-        workspaces.onOtherCommand = { [unowned self] c in
-            switch c {
-            case let .overview(open):
-                let now = PerformanceMonitor.now()
-                switch open { case true?: overview.open(eventTime: now); case false?: overview.close(); case nil: overview.toggle(eventTime: now) }
-            case let .gesture(active): overview.gesture(active: active)
-            default: break
-            }
-        }
-        // Shortcuts are registered only once Accessibility is allowed, so Hammerspoon keeps
-        // them until Monarch can really act on them (see announce()).
+        workspaces.recentWindows = { [unowned self] in autoFocus.mru }
+        // Shortcuts are registered only once Accessibility is allowed: until then Monarch
+        // couldn't act on them, and would only take the keys from other apps.
         // Granted (again): start fresh. Observers from before a revoke are dead, so the engine
         // was stopped then and is rebuilt now.
         permissions.onGranted = { [unowned self] in Log.notice(.app, "Accessibility allowed"); engine.start(); applyBindings(); prewarmOverview() }
         permissions.onRevoked = { [unowned self] in Log.error(.app, "Accessibility revoked: shortcuts and workspaces off"); engine.stop(); applyBindings() }
         if permissions.isTrusted { engine.start(); applyBindings(); prewarmOverview() } else { permissions.prompt() }
-
-        // Hammerspoon asks after a config reload; answer with the current state.
-        queryToken = DistributedNotificationCenter.default().addObserver(
-            forName: Self.queryNote, object: nil, queue: .main
-        ) { _ in MainActor.assumeIsolated { self.announce() } }   // delegate lives for the whole run
 
         // The agent-managed copy takes over from this one when it starts (see main.swift).
         handoverToken = DistributedNotificationCenter.default().addObserver(
@@ -120,6 +120,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             MainActor.assumeIsolated { Log.notice(.app, "handover to pid \(pid)"); self.restarting = true; NSApp.terminate(nil) }
         }
         migrateLoginItem()
+        commandServer.handler = { [unowned self] cmd in handle(command: cmd) }
+        commandServer.start()
+        // Entering macOS full screen switches to the window's new Space: with fullScreen "fill",
+        // take it straight back out and fill its display instead.
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { self.spaceChanged() }
+        }
 
         setUpStatusItem()
         // From the moment the process started (not when this object was made). Window discovery
@@ -128,13 +136,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        commandServer.stop()
         hotkeys.unregisterAll()
         SystemSwitcher.setSystemEnabled(true)      // give ⌘Tab back to macOS
-        announce(forceOff: true)
         Log.notice(.app, restarting ? "quit to restart (parked windows stay parked)" : "quit")
         workspaces.prepareForQuit(keepParked: restarting)
         engine.stop()
         Log.flush()
+    }
+
+    /// A command from the `monarch` command line (see CommandServer). Actions run exactly as
+    /// their hotkey does.
+    private func handle(command: MonarchCommand) -> String {
+        switch command {
+        case .ping: return CommandProtocol.ok("pong")
+        case .list: return CommandProtocol.ok(CommandProtocol.listText())
+        case .reload:
+            reload()
+            return configErrors.isEmpty ? CommandProtocol.ok() : CommandProtocol.fail(configErrors[0])
+        case .status:
+            let order = displays.displays.sorted { ($0.frame.minX, $0.frame.minY) < ($1.frame.minX, $1.frame.minY) }
+            return CommandProtocol.ok(CommandProtocol.status(
+                displays: order.map { ($0.name, $0.uuid) }, state: workspaces.state,
+                names: config.workspaceLabels, workspacesActive: workspaces.isActive).json())
+        case let .action(a):
+            guard let h = hotkeys.handler else { return CommandProtocol.fail("Monarch isn't ready yet") }
+            // Paused (shortcuts off, or Accessibility not allowed): nothing runs, as with the keys.
+            // A workspace switch now would park windows that nothing brings back until it's on.
+            guard config.snappingEnabled, !hotkeys.registrations.isEmpty else {
+                return CommandProtocol.fail("Monarch is paused: turn the shortcuts on first")
+            }
+            if a.isWorkspaceAction || a.isScratchpadAction, !workspaces.isActive {
+                return CommandProtocol.fail("workspaces aren't running")
+            }
+            h(a, PerformanceMonitor.now())
+            return CommandProtocol.ok()
+        }
     }
 
     /// Wall-clock time since the kernel started this process.
@@ -163,16 +200,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let shortcutErrors = Set(c.resolvedBindings().errors)       // listed as binding errors already
         configErrors = err.map { [$0] } ?? c.validate().filter { !shortcutErrors.contains($0) }
         configWritable = ConfigFile.mayWrite(after: outcome)
-        if configErrors.isEmpty { Log.info(.config, "config.json loaded") }
-        else { Log.error(.config, "config.json problems at launch: \(configErrors.joined(separator: "; "))") }
-        // First time: take over the gesture tuning Hammerspoon actually uses. Never when the
-        // file couldn't be used: saving would replace the user's (broken) file with defaults.
+        if configErrors.isEmpty { Log.info(.config, "config.jsonc loaded") }
+        else { Log.error(.config, "config.jsonc problems at launch: \(configErrors.joined(separator: "; "))") }
+        // First time: write the default gesture settings into the file. Never when the file
+        // couldn't be used: saving would replace the user's (broken) file with defaults.
         if config.gestures == nil, ConfigFile.mayWrite(after: outcome) {
-            let hs = "org.hammerspoon.Hammerspoon" as CFString
-            CFPreferencesAppSynchronize(hs)
-            let cfg = CFPreferencesCopyAppValue("gesture.cfg" as CFString, hs) as? [String: Any]
-            config.gestures = cfg.map(GestureConfig.init(hammerspoon:)) ?? GestureConfig()
-            ConfigurationStore.save(config)
+            config.gestures = GestureConfig()
+            // Only "gestures" is added to the file (see `ConfigFile.patch`): the rest stays as written.
+            if let d = try? JSONEncoder().encode(GestureConfig()),
+               let g = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+                ConfigurationStore.update(["gestures": g])
+            }
         }
     }
 
@@ -193,28 +231,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func applyBindings() {
-        // Order matters: take over workspaces (load + save fresh state) before telling
-        // Hammerspoon "on", because Hammerspoon mirrors workspaces.json when it hears it.
-        defer { syncAutoFocus(); announce() }
+        defer { syncAutoFocus() }
         guard config.snappingEnabled, permissions.isTrusted else { hotkeys.unregisterAll(); return }
         let (bindings, errors) = config.resolvedBindings()
         bindingErrors = errors
         hotkeys.register(bindings)
+        hotkeys.registerApps(config.resolvedAppShortcuts())
+        for a in hotkeys.appRegistrations where !a.ok { Log.error(.hotkeys, "app shortcut \(a.key) (\(a.app)) is taken by another app") }
+        hotkeys.registerExtras(config.gridExtras())
+        for e in hotkeys.extraRegistrations where !e.ok { Log.error(.hotkeys, "left-hand key \(e.shortcut) for \(e.action.rawValue) is taken by another app") }
         logRegistrations()
-        // A key Hammerspoon still held at this instant can fail to register. Hammerspoon lets
-        // go when it hears announce(), so retry the failures once, shortly after.
-        if hotkeys.registrations.values.contains(where: { !$0.ok }) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                MainActor.assumeIsolated {
-                    guard let self, self.config.snappingEnabled else { return }
-                    self.hotkeys.register(bindings)
-                    self.logRegistrations()
-                }
-            }
+    }
+
+    /// After a Space change: with `fullScreen: "fill"`, a window that just went full screen is
+    /// filled instead. Checked again a little later in case the focus hadn't moved yet (the
+    /// full-screen animation takes about half a second).
+    private func spaceChanged() {
+        guard config.fullScreen == .fill, config.snappingEnabled, !hotkeys.registrations.isEmpty, permissions.isTrusted else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            MainActor.assumeIsolated { self?.snap.fillIfFullScreen(retry: true) }
         }
     }
 
-    /// Auto focus runs only while Monarch owns the shortcuts; otherwise Hammerspoon's does.
+    /// Auto focus, workspaces and gestures run only while the shortcuts are on (and registered).
     private func syncAutoFocus() {
         let active = !hotkeys.registrations.isEmpty
         autoFocus.configure(cross: config.crossScreenFocus, hover: config.sameAppHover, active: active)
@@ -223,39 +262,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let registered = active ? hotkeys.registrations.values.filter(\.ok).map(\.shortcut) : []
         SystemSwitcher.setOwned(SystemShortcuts.owned(by: registered))
         _ = switcher                                // build the hidden panel now, not on first ⌘Tab
+        workspaces.names = config.workspaceLabels
+        workspaces.followOnSend = config.followOnSend
+        workspaces.minimizedOpen = config.minimizedOpen
+        workspaces.rules = AppRules.usable(config.appRules)
+        workspaces.scratchpadApp = config.scratchpadApp
+        snap.gaps = config.gaps.clamped
+        dragSnap.configure(enabled: config.dragToSnap && active, gaps: config.gaps.clamped)
+        snap.isExcluded = { [workspaces] pid in workspaces.isIgnored(pid: pid) }
         workspaces.setActive(active)
         if !active { overview.close() }
         gestures.configure(config.gestures ?? GestureConfig(), active: active)
         updateStatusTitle()
     }
 
-    // MARK: Hammerspoon handoff
+    // MARK: Restart and handover
 
-    private static let activeNote = Notification.Name("dev.monarch.Monarch.active")
-    private static let queryNote = Notification.Name("dev.monarch.Monarch.query")
-    private var queryToken: NSObjectProtocol?
     private var handoverToken: NSObjectProtocol?
     /// Quitting to be started again (a newer copy taking over, or a rebuild's SIGUSR1): parked
     /// windows stay parked for the next copy, which loads the saved state.
     var restarting = false
     private var agentRepairStopped = false
 
-    /// Tells Hammerspoon whether Monarch currently owns the window shortcuts.
-    /// Hammerspoon releases its copies on "on" and takes them back on "off" (or if Monarch dies).
-    private func announce(forceOff: Bool = false) {
-        let on = !forceOff && !hotkeys.registrations.isEmpty
-        DistributedNotificationCenter.default().postNotificationName(
-            Self.activeNote, object: on ? "on" : "off", userInfo: nil, deliverImmediately: true)
-    }
-
     // MARK: Menu bar
 
     /// Workspace indicator next to the icon: occupied workspaces per display, active in
-    /// brackets, external display first, e.g. "[1] 3  │  [2]".
+    /// brackets, external display first, e.g. "[1] 3  │  [2]". With workspace names the active
+    /// one carries its label: "[1 web] 3  │  [2 code]".
     private func updateStatusTitle() {
         guard let button = statusItem?.button else { return }
         let order = displays.displays.sorted { !$0.isBuiltin && $1.isBuiltin }.map(\.uuid)
-        let text = workspaces.isActive ? " " + workspaces.state.menuTitle(displayOrder: order) : ""
+        let text = workspaces.isActive ? " " + workspaces.state.menuTitle(displayOrder: order, names: config.workspaceLabels) : ""
         guard text != statusText else { return }           // the menu bar redraws only on a real change
         statusText = text
         button.imagePosition = .imageLeading
@@ -294,6 +331,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for e in configErrors + bindingErrors { menu.addItem(info("Config: \(e)")) }
         menu.addItem(info("Tracking \(engine.windows.count) windows in \(engine.apps.count) apps · \(displays.displays.count) displays"))
         if autoFocus.tapFailed { menu.addItem(info("Mouse listener refused by macOS: auto focus is off")) }
+        if config.dragToSnap, dragSnap.tapFailed { menu.addItem(info("Mouse listener refused by macOS: drag to snap is off (allow Monarch in Input Monitoring)")) }
         if !WindowFocuser.usesPrivateAPI { menu.addItem(info("Single-window focus unavailable: using app activation")) }
         let g = config.gestures ?? GestureConfig()
         gestures.refreshConflicts()
@@ -326,7 +364,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         perfMenu.addItem(info(String(format: "Memory %.1f MB · CPU time %.2f s since launch",
                                      PerformanceMonitor.memoryMB(), PerformanceMonitor.cpuSeconds())))
         let lines = perf.report()
-        if lines.isEmpty { perfMenu.addItem(info("No actions yet: try ⌃⌥ ←")) }
+        if lines.isEmpty { perfMenu.addItem(info("No actions yet: try ⌥ A")) }
         for l in lines { perfMenu.addItem(info(l)) }
         perfMenu.addItem(.separator())
         perfMenu.addItem(action("Copy Report", #selector(copyReport)))
@@ -342,7 +380,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let hover = action("Same-App Hover Focus  ⌃⌥H", #selector(toggleHover))
         hover.state = config.sameAppHover ? .on : .off
         menu.addItem(hover)
-        let toggle = action("Monarch Enabled (off = Hammerspoon handles it all)", #selector(toggleSnapping))
+        let toggle = action("Shortcuts Enabled (off = pause Monarch)", #selector(toggleSnapping))
         toggle.state = config.snappingEnabled ? .on : .off
         menu.addItem(toggle)
         let agent = Self.loginAgent
@@ -352,6 +390,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if agent.status == .requiresApproval {
             menu.addItem(action("    Allow Monarch in Login Items…", #selector(openLoginItems)))
         }
+        menu.addItem(action("Settings…", #selector(openSettings), key: ","))
+        menu.addItem(action("Shortcuts…", #selector(openShortcuts)))
         menu.addItem(action("Open Configuration File", #selector(openConfig)))
         menu.addItem(action("Reload Configuration", #selector(reloadConfig)))
         menu.addItem(.separator())
@@ -378,12 +418,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         applyBindings()
     }
 
-    /// Writes only these settings into config.json, leaving the rest of the file (including
+    /// Writes only these settings into config.jsonc, leaving the rest of the file (including
     /// edits not reloaded yet) as it is. A file that can't be read or parsed is never written.
     private func saveSetting(_ changes: [String: Bool]) {
         guard configWritable, ConfigurationStore.update(changes) else {
-            Log.error(.config, "setting not saved (config.json unreadable or broken): \(changes)")
-            toast.show("Not saved: config.json can't be read (fix it and press ⌃⌥⇧ R)", seconds: 2.5)
+            Log.error(.config, "setting not saved (config.jsonc unreadable or broken): \(changes)")
+            toast.show("Not saved: config.jsonc can't be read (fix it and press ⌃⌥⇧ R)", seconds: 2.5)
             return
         }
     }
@@ -455,21 +495,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    @objc private func openConfig() { NSWorkspace.shared.open(ConfigurationStore.url) }
+    /// In the app set for .jsonc files, or TextEdit when there's none (a fresh Mac has no app
+    /// for .jsonc, and opening would then do nothing).
+    @objc private func openConfig() {
+        let url = ConfigurationStore.url
+        if NSWorkspace.shared.urlForApplication(toOpen: url) != nil { NSWorkspace.shared.open(url); return }
+        let textEdit = URL(fileURLWithPath: "/System/Applications/TextEdit.app")
+        NSWorkspace.shared.open([url], withApplicationAt: textEdit, configuration: NSWorkspace.OpenConfiguration())
+    }
+    @objc private func openSettings() { settingsWindow.show() }
+    @objc private func openShortcuts() { shortcutsWindow.show() }
+
+    // MARK: Settings window
+
+    func settingsApply(_ changes: [String: Any]) -> String? {
+        guard ConfigurationStore.update(changes) else {
+            Log.error(.config, "settings window: not saved (config.jsonc unreadable or broken): \(changes.keys.sorted())")
+            return "Not saved: config.jsonc can't be read or has an error. Fix it, then press Reload."
+        }
+        return applyFile(quiet: true)
+    }
+
+    func settingsReload() -> String? { applyFile(quiet: false) }
+
+    func settingsPauseShortcuts(_ paused: Bool) {
+        if paused { hotkeys.suspend() } else { applyBindings() }
+    }
+
+    func settingsOpenShortcuts() { shortcutsWindow.show() }
+
+    /// Applies config.jsonc as reload() does; a notice when it was rejected.
+    private func applyFile(quiet: Bool) -> String? {
+        reload(quiet: quiet)
+        return configErrors.first.map { "Saved, but not applied: \($0)" }
+    }
+
+    var settingsLoginEnabled: Bool { Self.loginAgent.status == .enabled }
+    func settingsToggleLogin() { toggleLogin() }
+    func settingsOpenConfig() { openConfig() }
 
     @objc private func reloadConfig() { reload() }
 
-    /// ⌃⌥⇧ R / the menu: re-reads config.json and applies it only if it's valid. A file that
+    /// ⌃⌥⇧ R / the menu: re-reads config.jsonc and applies it only if it's valid. A file that
     /// doesn't parse, or has a bad shortcut, an unknown action, one key bound twice or a value
     /// out of range, keeps the current settings; the problems are listed in the menu.
-    private func reload() {
+    private func reload(quiet: Bool = false) {
         let (c, err) = ConfigurationStore.load()
         let problems = err.map { [$0] } ?? c.validate()
         if !problems.isEmpty {
             configErrors = problems
             Log.error(.config, "reload rejected: \(problems.joined(separator: "; "))")
             let first = problems[0]
-            toast.show("config.json not applied: \(first)" + (problems.count > 1 ? " (+\(problems.count - 1) more in the menu)" : ""), seconds: 3)
+            toast.show("config.jsonc not applied: \(first)" + (problems.count > 1 ? " (+\(problems.count - 1) more in the menu)" : ""), seconds: 3)
             return
         }
         config = c
@@ -479,7 +556,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), Float(config.axTimeout))
         applyBindings()
         Log.notice(.config, "config reloaded")
-        toast.show("Config reloaded")
+        if !quiet { toast.show("Config reloaded") }
     }
 
     // MARK: Help, gesture status
@@ -488,10 +565,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var bindings: [Action: Shortcut] = [:]
         for (a, r) in hotkeys.registrations where r.ok { bindings[a] = r.shortcut }
         let g = (config.gestures?.enabled ?? false) && gestures.isRunning
-        let sections = HelpSheet.sections(bindings: bindings, states: .init(cross: config.crossScreenFocus, hover: config.sameAppHover), gestures: g)
+        var sections = HelpSheet.sections(bindings: bindings, states: .init(cross: config.crossScreenFocus, hover: config.sameAppHover), gestures: g,
+                                         alsoLeftGrid: hotkeys.extraRegistrations.contains { $0.ok })
+        let apps = config.resolvedAppShortcuts().filter { item in hotkeys.appRegistrations.contains { $0.key == item.key && $0.ok } }
+        if !apps.isEmpty {
+            sections.append(.init(title: "Apps", rows: apps.map { item in
+                let name = NSWorkspace.shared.urlForApplication(withBundleIdentifier: item.app)?
+                    .deletingPathExtension().lastPathComponent ?? item.app
+                return .init(keys: item.shortcut.description, text: "Open \(name)")
+            }))
+        }
         let (l, r) = HelpSheet.columns(sections)
         let n = displays.displays.count
-        sheet.toggle(kind: "help", title: "Window shortcuts · \(n) screen\(n == 1 ? "" : "s")   (⌃⌥ / or click to close)", left: l, right: r)
+        sheet.toggle(kind: "help", title: "Window shortcuts · \(n) screen\(n == 1 ? "" : "s")   (\(bindings[.showHelp].map { "\($0) " } ?? "")or click to close)", left: l, right: r)
     }
 
     private func showGestureStatus() {
@@ -525,7 +611,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return R(keys: parts.first ?? "", text: parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : "")
         }
         let right = [S(title: "Recent swipes (newest first)", rows: log.isEmpty ? [R(keys: "—", text: "No swipes yet")] : log)]
-        sheet.toggle(kind: "gestures", title: "Gesture status   (⌃⌥⇧ G or click to close · edit config.json \"gestures\" to tune)", left: left, right: right)
+        sheet.toggle(kind: "gestures", title: "Gesture status   (⌃⌥⇧ G or click to close · edit [gestures] in config.jsonc to tune)", left: left, right: right)
     }
 
     @objc private func openTrackpadSettings() {
@@ -567,7 +653,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         PerformanceMonitor.memoryMB(), PerformanceMonitor.cpuSeconds(), engine.windows.count, engine.apps.count))
         r.append("Accessibility: \(permissions.isTrusted ? "allowed" : "NOT allowed")")
         r.append("Login agent: \(Self.loginAgent.status == .enabled ? "on" : "off") · this copy: \(ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] == monarchAgentLabel ? "login agent" : "started by hand")")
-        r.append("Hammerspoon running: \(WorkspaceManager.hammerspoonRunning ? "yes" : "no") · macOS ⌘Tab on: \(SystemSwitcher.systemEnabled ? "yes" : "no")")
+        r.append("macOS ⌘Tab on: \(SystemSwitcher.systemEnabled ? "yes" : "no")")
 
         section("Displays")
         for d in displays.displays {

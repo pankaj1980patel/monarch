@@ -10,12 +10,16 @@ struct ManagedWindow: Sendable, Equatable {
     var title: String
     var frame: CGRect
     var isMinimized: Bool
+    /// In macOS full screen (its own Space). Entering and leaving it resize the window, so the
+    /// resize notification brings the new value.
+    var isFullScreen = false
 }
 
 /// Changes reported by an app's queue to the main-actor cache.
 enum WindowEvent: Sendable {
     case discovered(pid_t, [ManagedWindow])
-    case upsert(ManagedWindow)
+    /// `isNew`: first reported after a "window created" notification for a window not known before.
+    case upsert(ManagedWindow, isNew: Bool)
     case removed(pid_t, CGWindowID)
     case focused(pid_t, CGWindowID?)
 }
@@ -46,6 +50,10 @@ final class TrackedApp: @unchecked Sendable {
     /// A window can be tracked here without being announced: its first read timed out, or it
     /// was adopted by the focus handler. Those are announced by whichever path reads them next.
     private var announcements = WindowAnnouncements()
+    /// Windows a "created" notification arrived for that haven't been reported yet. A window
+    /// found by discovery is already announced, so it never gets in: a late first read of an old
+    /// window isn't mistaken for a new one.
+    private var createdPending = Set<CGWindowID>()
     private var appNotificationsAdded = false
     /// The window list couldn't be read at the last discovery (all retries failed).
     private var windowsUnread = false
@@ -173,7 +181,8 @@ final class TrackedApp: @unchecked Sendable {
     private func upsert(_ el: AXUIElement, _ id: CGWindowID) -> Bool {
         guard let w = snapshot(el, id) else { return false }
         announcements.announced(id)
-        report(.upsert(w))
+        // New only if its "created" notification came before any other report of it.
+        report(.upsert(w, isNew: createdPending.remove(id) != nil))
         return true
     }
 
@@ -182,14 +191,15 @@ final class TrackedApp: @unchecked Sendable {
         if announcements.needsAnnouncing(id) { upsert(el, id) }
     }
 
-    private static let snapshotAttributes = [kAXPositionAttribute, kAXSizeAttribute, kAXTitleAttribute, kAXMinimizedAttribute]
+    private static let snapshotAttributes = [kAXPositionAttribute, kAXSizeAttribute, kAXTitleAttribute, kAXMinimizedAttribute, "AXFullScreen"]
 
-    /// Frame, title and minimized state in one round trip to the app.
+    /// Frame, title, minimized and full-screen state in one round trip to the app.
     private func snapshot(_ el: AXUIElement, _ id: CGWindowID) -> ManagedWindow? {
         guard let v = AX.values(el, Self.snapshotAttributes),
               let p = AX.decodePoint(v[0]), let s = AX.decodeSize(v[1]) else { return nil }
         return ManagedWindow(id: id, pid: pid, title: (v[2] as? String) ?? "",
-                             frame: CGRect(origin: p, size: s), isMinimized: AX.decodeBool(v[3]) ?? false)
+                             frame: CGRect(origin: p, size: s), isMinimized: AX.decodeBool(v[3]) ?? false,
+                             isFullScreen: AX.decodeBool(v[4]) ?? false)
     }
 
     /// The AX element of a tracked window. Queue only.
@@ -211,19 +221,26 @@ final class TrackedApp: @unchecked Sendable {
     private func handle(_ n: String, _ el: AXUIElement) {
         switch n {
         case kAXWindowCreatedNotification:
-            if let id = adopt(el), upsert(el, id) { return }
+            if let id = adopt(el) {
+                if announcements.needsAnnouncing(id) { createdPending.insert(id) }
+                if upsert(el, id) { return }
+            }
             // Some apps set the role / subrole a moment after creating the window, and a first
             // read can time out: look once more. Whatever read it first (this retry, the focus
             // handler, a move) announces it; this only fills in if nothing did.
             let ref = AXRef(el)
             queue.asyncAfter(deadline: .now() + 0.15) { [self] in
-                if let id = knownID(ref.element) ?? adopt(ref.element) { announceIfNeeded(ref.element, id) }
+                if let id = knownID(ref.element) ?? adopt(ref.element) {
+                    if announcements.needsAnnouncing(id) { createdPending.insert(id) }     // still its own "created"
+                    announceIfNeeded(ref.element, id)
+                }
             }
 
         case kAXUIElementDestroyedNotification:
             // The element is already dead, so match it against what we stored.
             if let i = windows.firstIndex(where: { CFEqual($0.ref.element, el) }) {
                 let id = windows.remove(at: i).id
+                createdPending.remove(id)
                 if announcements.destroyed(id) { report(.removed(pid, id)) }
             }
 

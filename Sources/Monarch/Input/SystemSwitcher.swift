@@ -6,7 +6,7 @@ import MonarchCore
 ///
 /// Private SkyLight call (the same one AltTab uses), looked up at runtime. The change lasts
 /// for the login session, so Monarch turns them back on whenever it stops owning ⌘Tab and on
-/// quit. If Monarch crashes, Hammerspoon's own ⌘Tab (an event tap) takes over again.
+/// quit. If Monarch crashes, the crash guard and the next launch give it back.
 enum SystemSwitcher {
     private typealias SetEnabled = @convention(c) (Int32, Bool) -> Int32
     private typealias IsEnabled = @convention(c) (Int32) -> Bool

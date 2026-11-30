@@ -1,7 +1,7 @@
 import AppKit
 import MonarchCore
 
-/// A two-column sheet in the middle of the screen under the mouse: the shortcut help (⌃⌥ /)
+/// A two-column sheet in the middle of the screen under the mouse: the shortcut help (⌥ ?)
 /// and the gesture status (⌃⌥⇧ G). The text shrinks until it fits, so it works on the
 /// MacBook screen as well as the LG. Closes on click, Esc, the same shortcut again, or after
 /// 15 seconds. It never activates Monarch (non-activating key panel). Built on first use.

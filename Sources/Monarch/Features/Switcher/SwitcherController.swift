@@ -9,7 +9,7 @@ import MonarchCore
 /// - While ⌘ is held: Tab / ⇧Tab and ← / → move (holding Tab keeps moving), ↩ picks,
 ///   ⎋ cancels, hover selects, click picks, click outside cancels. Releasing ⌘ picks.
 /// - Only the picked window comes forward. A window on a hidden workspace first has its
-///   workspace revealed (by Hammerspoon until step 6).
+///   workspace revealed.
 ///
 /// No keyboard tap: ⌘Tab etc. are Carbon hotkeys, the in-panel keys are temporary Carbon
 /// hotkeys that exist only while the panel is open, and ⌘ release is seen by a flags monitor
@@ -27,6 +27,10 @@ final class SwitcherController {
     private let panel = SwitcherPanel()          // built once, kept hidden
 
     private var list: [CGWindowID]?
+    /// What the open panel shows (kept to redraw it when ⌘W / ⌘Q take entries out).
+    private var items: [SwitcherItem] = []
+    private var panelScreen = NSRect.zero
+    private var panelTwoScreens = false
     private var index = 0
     private var workspaces = WorkspaceState()
     private var showWork: DispatchWorkItem?
@@ -48,6 +52,9 @@ final class SwitcherController {
         panel.prewarm()
         panel.onHover = { [unowned self] i in index = i; panel.select(i) }
         panel.onClick = { [unowned self] i in index = i; finish(commit: true) }
+        // ⌘W / ⌘Q take an entry out only when the window is really gone (a save dialog keeps it),
+        // which is when the engine reports its removal (a quit reports every window of the app).
+        engine.onRemove { [unowned self] id in remove { $0 == id } }
     }
 
     var isOpen: Bool { list != nil }
@@ -89,8 +96,17 @@ final class SwitcherController {
         }
 
         let focused = engine.focusedID.flatMap { f in (include(f) && !ws.isParked(f)) ? f : nil }
-        let ids = SwitcherLogic.order(focused: focused, mru: autoFocus.mru, zOrder: { AutoFocusManager.zOrder() },
-                                      others: Array(engine.windows.keys), include: include)
+        // Minimized windows (not those of a hidden app) come last; ⌘` only those from this display.
+        let minimized = engine.windows.values.filter { w in
+            guard w.isMinimized, !engine.hiddenPIDs.contains(w.pid) else { return false }
+            guard workspaceOnly, let m = mouseDisplay else { return true }
+            let origin = ws.minimizedOrigin(w.id).flatMap { o in screens.first { $0.uuid == o.scr } }
+            return (origin ?? Geometry.display(for: w.frame, in: screens))?.id == m.id
+        }.map(\.id)
+        let ids = SwitcherLogic.appendingMinimized(
+            SwitcherLogic.order(focused: focused, mru: autoFocus.mru, zOrder: { AutoFocusManager.zOrder() },
+                                others: Array(engine.windows.keys), include: include),
+            minimized: minimized, mru: autoFocus.mru)
         guard let first = SwitcherLogic.initialIndex(count: ids.count, focusedFirst: focused != nil && ids.first == focused,
                                                      step: step) else { return }
 
@@ -108,18 +124,14 @@ final class SwitcherController {
         let focusedDisplay = engine.focusedID.flatMap { engine.windows[$0] }.flatMap { Geometry.display(for: $0.frame, in: screens) }
         let target = workspaceOnly ? mouseDisplay : (focusedDisplay ?? mouseDisplay)
         let screenFrame = Self.cocoaScreen(for: target?.id)?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
-        panel.load(ids.map { item(for: $0, screens: screens) }, selected: index, screenFrame: screenFrame,
-                   twoScreens: screens.count > 1)
+        items = ids.map { item(for: $0, screens: screens) }
+        panelScreen = screenFrame
+        panelTwoScreens = screens.count > 1
+        panel.load(items, selected: index, screenFrame: screenFrame, twoScreens: panelTwoScreens)
         // Draw now, during the show delay, so the panel appears already drawn.
         DispatchQueue.main.async { [weak self] in if self?.list != nil { self?.panel.drawNow() } }
 
-        let (cmdLeft, cmdRight, cmdReturn, cmdEscape) = Self.panelKeys
-        hotkeys.registerTemporary([
-            (cmdLeft, { [unowned self] in perform(.switcherPrevious, eventTime: PerformanceMonitor.now()) }),
-            (cmdRight, { [unowned self] in perform(.switcherNext, eventTime: PerformanceMonitor.now()) }),
-            (cmdReturn, { [unowned self] in finish(commit: true) }),
-            (cmdEscape, { [unowned self] in finish(commit: false) }),
-        ])
+        registerPanelKeys(editing: false)
         if let m = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged, handler: { [unowned self] e in
             if !e.modifierFlags.contains(.command) { MainActor.assumeIsolated { finish(commit: true) } }
         }) { monitors.append(m) }
@@ -143,6 +155,9 @@ final class SwitcherController {
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.list != nil else { return }
             self.panel.show()
+            // ⌘W / ⌘Q only once the panel is on screen: before that a press would be swallowed
+            // with nothing to act on (and ⌘Q must stay macOS's until the user sees the panel).
+            self.registerPanelKeys(editing: true)
         }
         showWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.showDelay, execute: work)
@@ -174,6 +189,7 @@ final class SwitcherController {
         guard let list else { return }
         let picked = commit && index < list.count ? list[index] : nil
         self.list = nil
+        items = []
         showWork?.cancel()
         showWork = nil
         repeatWork?.cancel()
@@ -192,10 +208,15 @@ final class SwitcherController {
     /// and most recent at once, so a second quick ⌘Tab toggles back instead of picking it again.
     private func pick(_ id: CGWindowID, since start: Double) {
         autoFocus.noteFocusing(id)
+        // Minimized: opens where the "minimizedOpen" setting says (like the overview's panel).
+        if engine.windows[id]?.isMinimized == true { workspaceManager.bringBack(id, eventTime: start); return }
         // Parked (or stranded off screen with no workspace): bring it back first.
-        if workspaceManager.state.isParked(id) || workspaceManager.isStranded(id) { workspaceManager.reveal(id, eventTime: start); return }
+        if workspaceManager.state.isParked(id) || workspaceManager.isStranded(id) || workspaceManager.isFullScreenElsewhere(id) {
+            workspaceManager.reveal(id, eventTime: start); return
+        }
         guard let w = engine.windows[id], let app = engine.apps[w.pid] else { return }
-        WindowFocuser.focus(id, of: app, perf: perf, metric: "11 ⌘Tab: key → window focused", since: start)
+        WindowFocuser.focus(id, of: app, perf: perf, metric: "11 ⌘Tab: key → window focused", since: start,
+                            otherSpace: engine.needsSpaceSwitch(to: id, displays: displays.displays))
     }
 
     // MARK: Helpers
@@ -203,17 +224,33 @@ final class SwitcherController {
     private func item(for id: CGWindowID, screens: [Display]) -> SwitcherItem {
         let w = engine.windows[id]
         let pid = w?.pid ?? 0
+        let minimized = w?.isMinimized == true
+        let origin = minimized ? workspaces.minimizedOrigin(id) : nil
         let home: Display? = {
+            if let o = origin, let d = screens.first(where: { $0.uuid == o.scr }) { return d }
             if let h = workspaces.parked(id) { return screens.first { $0.uuid == h.scr } }
             return w.flatMap { Geometry.display(for: $0.frame, in: screens) }
         }()
-        let (n, shown) = workspaces.workspace(of: id, displayUUID: home?.uuid ?? "")
-        return SwitcherItem(id: id, appName: appName(pid), title: w?.title ?? "", icon: icon(pid),
-                            onBuiltin: home?.isBuiltin ?? false, workspace: n, workspaceShown: shown)
+        var (n, shown) = workspaces.workspace(of: id, displayUUID: home?.uuid ?? "")
+        if let o = origin { n = o.ws }
+        if minimized { shown = false }
+        let title = w?.title ?? ""
+        return SwitcherItem(id: id, appName: appName(pid), title: title, lines: WindowLabel.lines(title, bundleID: bundleID(pid)), icon: icon(pid),
+                            onBuiltin: home?.isBuiltin ?? false, workspace: n, workspaceShown: shown,
+                            minimized: minimized, originKnown: origin != nil)
     }
 
     /// Icons at the largest size the switcher draws them (shared, small bitmaps).
     private func icon(_ pid: pid_t) -> NSImage? { AppIcons.icon(pid, points: SwitcherPanel.G.icon, shadow: true) }
+
+    /// Bundle ids by process, looked up once per app.
+    private var bundleIDs: [pid_t: String] = [:]
+    private func bundleID(_ pid: pid_t) -> String? {
+        if let b = bundleIDs[pid] { return b }
+        let b = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+        if let b { bundleIDs[pid] = b }
+        return b
+    }
 
     /// The name stored when the app was tracked (no system lookup).
     private func appName(_ pid: pid_t) -> String {
@@ -224,9 +261,56 @@ final class SwitcherController {
         CGEventSource.flagsState(.combinedSessionState).contains(.maskCommand)
     }
 
-    /// ⌘← ⌘→ ⌘↩ ⌘⎋ while the panel is open (parsed once).
+    /// The in-panel keys. `editing`: also ⌘W and ⌘Q (the panel is visible). Replaces the set.
+    private func registerPanelKeys(editing: Bool) {
+        let (cmdLeft, cmdRight, cmdReturn, cmdEscape, cmdW, cmdQ) = Self.panelKeys
+        var keys: [(Shortcut, () -> Void)] = [
+            (cmdLeft, { [unowned self] in perform(.switcherPrevious, eventTime: PerformanceMonitor.now()) }),
+            (cmdRight, { [unowned self] in perform(.switcherNext, eventTime: PerformanceMonitor.now()) }),
+            (cmdReturn, { [unowned self] in finish(commit: true) }),
+            (cmdEscape, { [unowned self] in finish(commit: false) }),
+        ]
+        if editing {
+            keys += [(cmdW, { [unowned self] in closeSelected() }), (cmdQ, { [unowned self] in quitSelected() })]
+        }
+        hotkeys.registerTemporary(keys)
+    }
+
+    /// ⌘← ⌘→ ⌘↩ ⌘⎋ ⌘W ⌘Q while the panel is open (parsed once). They exist only while it is
+    /// open: `finish` is the only way it closes, and it unregisters them, so ⌘Q can't stay taken.
     private static let panelKeys = (Shortcut("cmd+left")!, Shortcut("cmd+right")!,
-                                    Shortcut("cmd+return")!, Shortcut("cmd+escape")!)
+                                    Shortcut("cmd+return")!, Shortcut("cmd+escape")!,
+                                    Shortcut("cmd+w")!, Shortcut("cmd+q")!)
+
+    // MARK: Close and quit from the panel
+
+    /// ⌘W: presses the selected window's close button. The entry goes when the window is
+    /// really gone; the panel stays open.
+    private func closeSelected() {
+        guard let list, panel.isVisible, index < list.count else { return }
+        WindowActions.close(list[index], engine: engine)
+    }
+
+    /// ⌘Q: asks the selected window's app to quit; its entries go as it really quits.
+    private func quitSelected() {
+        guard let list, panel.isVisible, index < list.count else { return }
+        WindowActions.quitApp(of: list[index], engine: engine)
+    }
+
+    /// Takes the entries `gone` matches out of the open panel and redraws it, selecting the
+    /// neighbour. Closes the panel (without picking) when nothing is left.
+    private func remove(where gone: (CGWindowID) -> Bool) {
+        guard let current = list, current.contains(where: gone) else { return }
+        guard let next = SwitcherLogic.indexAfterRemoving(index: index, count: current.count, removed: { gone(current[$0]) }) else {
+            finish(commit: false); return
+        }
+        let keep = current.indices.filter { !gone(current[$0]) }
+        list = keep.map { current[$0] }
+        items = keep.map { items[$0] }
+        index = next
+        panel.load(items, selected: next, screenFrame: panelScreen, twoScreens: panelTwoScreens)
+        panel.drawNow()
+    }
 
     static func cocoaScreen(for displayID: UInt32?) -> NSScreen? {
         guard let displayID else { return nil }

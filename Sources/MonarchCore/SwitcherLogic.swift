@@ -30,6 +30,32 @@ public enum SwitcherLogic {
         return out
     }
 
+    /// Most minimized windows ⌘Tab lists (they replace the last ordinary entries when the list is full).
+    public static let maxMinimized = 6
+
+    /// Minimized windows go at the end of the list, most recently used first. They always get
+    /// room (up to `maxMinimized`), so a full list of open windows can't hide them all.
+    public static func appendingMinimized(_ list: [UInt32], minimized: [UInt32], mru: [UInt32]) -> [UInt32] {
+        let rank = Dictionary(mru.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        let seen = Set(list)
+        let mins = minimized.filter { !seen.contains($0) }
+            .sorted { (rank[$0] ?? Int.max, $0) < (rank[$1] ?? Int.max, $1) }
+        let keep = min(list.count, maxItems - min(mins.count, maxMinimized))
+        return Array(list.prefix(keep)) + mins.prefix(maxItems - keep)
+    }
+
+    /// The selection after the entries `removed` says yes to are taken out of a list of `count`
+    /// (⌘W / ⌘Q in the panel): the entry that moved into the selected slot, or the last one
+    /// if the selected entry was last. Nil when nothing is left.
+    public static func indexAfterRemoving(index: Int, count: Int, removed: (Int) -> Bool) -> Int? {
+        var kept = 0, keptBefore = 0
+        for i in 0..<count where !removed(i) {
+            kept += 1
+            if i < index { keptBefore += 1 }
+        }
+        return kept == 0 ? nil : min(keptBefore, kept - 1)
+    }
+
     /// The first highlighted index, or nil when there is nothing to switch to.
     /// With the focused window first, ⌘Tab starts on the next one (a quick tap toggles between
     /// the last two windows) and ⌘⇧Tab on the last. Without it (⌘` from the other screen),

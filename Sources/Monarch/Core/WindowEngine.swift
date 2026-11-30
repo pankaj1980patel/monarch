@@ -43,6 +43,39 @@ final class WindowEngine {
         pendingFocus = (id, PerformanceMonitor.now() + seconds)
     }
 
+    /// The full-screen window whose Space is showing on `display` right now, if any.
+    func fullScreenShowing(on display: Display, onScreen: [(id: UInt32, frame: CGRect)]? = nil) -> CGWindowID? {
+        guard hasFullScreen else { return nil }                    // no window server call when none is
+        return (onScreen ?? WindowList.onScreen()).first { e in
+            windows[e.id]?.isFullScreen == true && display.frame.contains(CGPoint(x: e.frame.midX, y: e.frame.midY))
+        }?.id
+    }
+
+    /// Tracked windows in macOS full screen, kept with `windows` (no scan of every window).
+    private var fullScreenIDs = Set<CGWindowID>()
+    var hasFullScreen: Bool { !fullScreenIDs.isEmpty }
+    private func store(_ w: ManagedWindow) {
+        windows[w.id] = w
+        if w.isFullScreen { fullScreenIDs.insert(w.id) } else { fullScreenIDs.remove(w.id) }
+    }
+    private func forget(_ id: CGWindowID) {
+        windows.removeValue(forKey: id)
+        fullScreenIDs.remove(id)
+    }
+
+    /// Focusing `id` needs macOS to change Space: it's a full-screen window while its Space
+    /// isn't showing, or a desktop window (parked windows included: the nearest display is
+    /// their home) while a full-screen Space shows on its display. Focusing a window by id
+    /// doesn't change Space; activating its app does (see `WindowFocuser`).
+    func needsSpaceSwitch(to id: CGWindowID, displays: [Display]) -> Bool {
+        // Every focus (hover included) asks: without a full-screen window, no window server calls.
+        guard hasFullScreen, let w = windows[id], !w.isMinimized, !hiddenPIDs.contains(w.pid), !WindowList.isOnScreen(id) else { return false }
+        if w.isFullScreen { return true }
+        let onScreen = WindowList.onScreen()
+        guard let d = Geometry.display(for: w.frame, in: displays) else { return false }
+        return fullScreenShowing(on: d, onScreen: onScreen) != nil
+    }
+
     /// Listeners: the globally focused window changed (app switch, click, ⌘Tab, anything),
     /// a window closed, a window's frame/title/minimized state changed.
     private var focusListeners: [(CGWindowID) -> Void] = []
@@ -51,6 +84,15 @@ final class WindowEngine {
     func onFocus(_ f: @escaping (CGWindowID) -> Void) { focusListeners.append(f) }
     func onRemove(_ f: @escaping (CGWindowID) -> Void) { removeListeners.append(f) }
     func onUpdate(_ f: @escaping (ManagedWindow) -> Void) { updateListeners.append(f) }
+    /// Apps seen launching after start (pid -> when), until their first discovery.
+    private var launchedAt: [pid_t: Double] = [:]
+    private var addListeners: [(ManagedWindow) -> Void] = []
+    /// A genuinely new window, for app rules (which apply to new windows only). Two signals:
+    /// the app reported it first through a "window created" notification that arrived after
+    /// the window wasn't known (`isNew` on the upsert; a late first read of a window that
+    /// existed at discovery never counts), or it is in the first discovery of an app Monarch
+    /// saw launch less than 30 s ago. Never fired for windows found when tracking began.
+    func onAdd(_ f: @escaping (ManagedWindow) -> Void) { addListeners.append(f) }
     /// An app was shown again after ⌘H (its windows come back where they were).
     private var unhideListeners: [(pid_t) -> Void] = []
     func onUnhide(_ f: @escaping (pid_t) -> Void) { unhideListeners.append(f) }
@@ -74,7 +116,12 @@ final class WindowEngine {
         tokens.append(nc.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { note in
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
             let pid = app.processIdentifier, regular = app.activationPolicy == .regular, name = app.localizedName ?? "?"
-            MainActor.assumeIsolated { if regular { self.track(pid: pid, name: name) } }
+            MainActor.assumeIsolated {
+                if regular {
+                    if self.apps[pid] == nil { self.launchedAt[pid] = PerformanceMonitor.now() }
+                    self.track(pid: pid, name: name)
+                }
+            }
         })
         tokens.append(nc.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { note in
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
@@ -83,9 +130,12 @@ final class WindowEngine {
         })
         tokens.append(nc.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { note in
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
-            let pid = app.processIdentifier
+            let pid = app.processIdentifier, regular = app.activationPolicy == .regular, name = app.localizedName ?? "?"
             MainActor.assumeIsolated {
                 self.frontmostPID = pid
+                // A menu-bar app that became a regular app after launch (Docker Desktop opening its
+                // dashboard from the tray) wasn't tracked at launch: track it now.
+                if regular, self.apps[pid] == nil, pid != self.ownPID { self.track(pid: pid, name: name) }
                 self.apps[pid]?.ensureSubscribed()        // it refused at launch: try again now it's in use
                 if let id = self.focusedWindow[pid] { self.focusListeners.forEach { $0(id) } }
             }
@@ -175,8 +225,9 @@ final class WindowEngine {
         AppIcons.forget(pid)
         // The app quit: its windows are gone. Tell listeners, so parked entries, focus
         // history and snap state of those windows are dropped too.
+        launchedAt.removeValue(forKey: pid)
         let gone = windows.values.filter { $0.pid == pid }.map(\.id)
-        for id in gone { windows.removeValue(forKey: id) }
+        for id in gone { forget(id) }
         focusedWindow.appQuit(pid)
         hiddenPIDs.remove(pid)
         for id in gone { removeListeners.forEach { $0(id) } }
@@ -186,16 +237,22 @@ final class WindowEngine {
         switch event {
         case let .discovered(pid, list):
             guard apps[pid] != nil else { return }        // app quit meanwhile
-            for w in list { windows[w.id] = w }
-        case let .upsert(w):
+            // An app launched while Monarch runs may report its first window only here (created
+            // before the subscription): those count as new. Apps already running don't.
+            let isNew = AppLaunchWindows.discoveredAreNew(launchedAt: launchedAt.removeValue(forKey: pid), now: PerformanceMonitor.now())
+            let fresh = list.filter { windows[$0.id] == nil }
+            for w in list { store(w) }
+            if isNew { for w in fresh { addListeners.forEach { $0(w) } } }
+        case let .upsert(w, isNew):
             guard apps[w.pid] != nil else { return }
             let old = windows[w.id]
             guard old != w else { return }                                   // unchanged: nothing to tell
-            windows[w.id] = w
+            store(w)
             updateListeners.forEach { $0(w) }
-            if old?.frame != w.frame || old?.isMinimized != w.isMinimized { layoutListeners.forEach { $0(w) } }
+            if old == nil && isNew { addListeners.forEach { $0(w) } }
+            if old?.frame != w.frame || old?.isMinimized != w.isMinimized || old?.isFullScreen != w.isFullScreen { layoutListeners.forEach { $0(w) } }
         case let .removed(pid, id):
-            windows.removeValue(forKey: id)
+            forget(id)
             // A closed window is no longer its app's focused window (it may have been the last one).
             focusedWindow.windowClosed(id, of: pid)
             if pendingFocus?.id == id { pendingFocus = nil }
@@ -224,7 +281,7 @@ final class WindowEngine {
         let dead = windows.keys.filter { !alive.contains($0) }
         for id in dead {
             if let pid = windows[id]?.pid { focusedWindow.windowClosed(id, of: pid) }
-            windows.removeValue(forKey: id)
+            forget(id)
             removeListeners.forEach { $0(id) }
         }
     }
@@ -234,6 +291,8 @@ final class WindowEngine {
         epoch &+= 1
         apps.removeAll()
         windows.removeAll()
+        fullScreenIDs.removeAll()
+        launchedAt.removeAll()
         focusedWindow.removeAll()
         pendingFocus = nil
         hiddenPIDs.removeAll()

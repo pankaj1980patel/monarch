@@ -28,7 +28,7 @@
 <li><strong>The ⌘Tab panel is built once and kept hidden.</strong> This replaces lazy creation, so the first press has no delay.</li>
 <li><strong>The switcher and overview use icons and metadata, not screenshots.</strong> No Screen Recording permission is needed, and the snapshot slide animation is dropped or captured as the gesture starts.</li>
 <li><strong>Build with Swift Package Manager</strong> and a bundling script. Xcode is optional; the Command Line Tools are enough.</li>
-<li><strong>Hammerspoon handoff protocol</strong> so both can run during migration without fighting over keys (section 10).</li>
+<li><strong>Hammerspoon handoff protocol</strong> so both could run during migration without fighting over keys (section 10). <em>Finished and removed:</em> Monarch no longer talks to Hammerspoon.</li>
 </ul>
 </div>
 
@@ -79,7 +79,7 @@
 │   ├── Actions.swift             action list, default shortcuts, snap layouts
 │   ├── WindowHistory.swift       cycle state, fill-toggle frames (Mutex)
 │   ├── Shortcut.swift            "ctrl+alt+left" → key code + modifiers
-│   ├── Configuration.swift       config.json model with defaults
+│   ├── Configuration.swift       config.jsonc model with defaults
 │   └── PerfStats.swift           fixed ring buffers, median / p95
 │
 ├── Sources/Monarch/              the menu bar app
@@ -295,7 +295,7 @@
 <li><strong>Workspace manager</strong><span class="pill done">built</span><br>Nine workspaces per display, parking, saved positions, persistence and indicator.</li>
 <li><strong>Custom overview</strong><span class="pill done">built</span><br>Workspace cards, window selection, drag-and-drop, cross-screen movement and keyboard navigation.</li>
 <li><strong>Global gestures</strong><span class="pill done">built</span><br>Private MultitouchSupport bridge, three/four-finger recognition, click suppression and OS compatibility tests. <em>Revised:</em> size_t callback ABI and per-record validation; Touch Bar excluded; locked direction recognizer with one action per gesture; Dock state confirmed via Accessibility (AXExposeShowFrontWindows / AXExposeShowAllWindows / AXExposeExit), so App Exposé is never toggled blind; an interactive overview that follows the fingers through an atomic value and a display link, then springs to open or closed; reset on sleep, wake and trackpad reconnect; native conflicts listed in the menu, settings never changed.</li>
-<li><strong>Performance and production</strong><span class="pill done">built</span><br>CPU/memory profiling, long-running stability, sleep/wake, display reconnect, crash recovery and Hammerspoon removal. <em>Step 9:</em> ⌃⌥ / help sheet built from the live bindings (two balanced columns, shrinks to fit the screen); ⌃⌥⇧ G gesture status; ⌃⌥⇧ R reloads config.json after validating it (a file with mistakes keeps the current settings; the file isn't watched); the Hammerspoon layouts (⌃⌥ 1 / ⌃⌥ 2) were dropped at your request; a launch agent starts Monarch at login and restarts it after a crash (not after Quit); one instance at a time; SIGTERM quits cleanly. Hammerspoon removed (2026-11-25): quit, taken out of login items and moved to the Trash; ~/.hammerspoon and its .bak files are kept for rollback.</li>
+<li><strong>Performance and production</strong><span class="pill done">built</span><br>CPU/memory profiling, long-running stability, sleep/wake, display reconnect, crash recovery and Hammerspoon removal. <em>Step 9:</em> ⌃⌥ / help sheet built from the live bindings (two balanced columns, shrinks to fit the screen); ⌃⌥⇧ G gesture status; ⌃⌥⇧ R reloads config.jsonc after validating it (a file with mistakes keeps the current settings; the file isn't watched); the Hammerspoon layouts (⌃⌥ 1 / ⌃⌥ 2) were dropped at your request; a launch agent starts Monarch at login and restarts it after a crash (not after Quit); one instance at a time; SIGTERM quits cleanly. Hammerspoon removed (2026-11-25): quit, taken out of login items and moved to the Trash; ~/.hammerspoon and its .bak files are kept for rollback.</li>
 </ol>
 
 <h2>10. Migration strategy</h2>
@@ -306,17 +306,11 @@
 <li>Migrate focus, switcher and workspaces incrementally.</li>
 <li>Implement private gestures last.</li>
 <li>During testing, avoid duplicate hotkey ownership between the two systems, using the handoff protocol below.</li>
-<li>After regression tests pass, disable Hammerspoon and remove its configuration.</li>
+<li>After regression tests pass, disable Hammerspoon and remove its configuration. <strong>Done.</strong></li>
 </ol>
 <p>Keep existing <code>.bak</code> files and configuration as the rollback reference.</p>
-<h3>Hammerspoon handoff protocol</h3>
-<ol>
-<li>Hammerspoon keeps a list of the keys that Monarch has taken over (v0.1: the 16 snap keys, ⌃⌥⌘ ←/→/↩ and ⌃⌘ F).</li>
-<li>Once Monarch has Accessibility and its shortcuts are registered, it posts the distributed notification <code>dev.monarch.Monarch.active</code> with <code>"on"</code>. Hammerspoon then disables its own copies of those keys.</li>
-<li>When Monarch's shortcuts are turned off, or it quits, it posts <code>"off"</code>, and Hammerspoon re-enables them. If Monarch crashes, Hammerspoon's app watcher does the same.</li>
-<li>After a Hammerspoon reload, Hammerspoon posts <code>dev.monarch.Monarch.query</code>, and Monarch answers with its current state.</li>
-<li>Each later step adds its keys to that list, until Hammerspoon owns nothing and can be removed.</li>
-</ol>
+<h3>Hammerspoon handoff protocol <span class="pill done">finished, removed</span></h3>
+<p>During the migration Monarch and the old Hammerspoon config shared keys through distributed notifications (<code>dev.monarch.Monarch.active</code> / <code>.query</code>), a command channel, and a mirrored <code>workspaces.json</code>. The migration is complete, Hammerspoon is gone, and all of that code (the bridge, the handoff announcements, the state and gesture-settings import) has been removed. Existing <code>workspaces.json</code> files still load: the field names did not change.</p>
 
 <h2>11. Permissions and system integration</h2>
 <ul>
@@ -345,14 +339,14 @@
 <table><thead><tr><th>Item</th><th>Status</th></tr></thead><tbody>
 <tr><td>Swift 6 / AppKit menu bar agent (no Dock icon)</td><td>Built</td></tr>
 <tr><td>Accessibility permission, waits for the system's change notification (no polling)</td><td>Built</td></tr>
-<tr><td>Carbon shortcut manager, bindings from <code>config.json</code></td><td>Built</td></tr>
+<tr><td>Carbon shortcut manager, bindings from <code>config.jsonc</code></td><td>Built</td></tr>
 <tr><td>AXObserver discovery and central window cache</td><td>Built</td></tr>
 <tr><td>Display manager (cached, change-notified)</td><td>Built</td></tr>
 <tr><td>All 16 snapping shortcuts, with ½ → ⅓ → ⅔ cycling</td><td>Built</td></tr>
 <tr><td>Move to other screen (⌃⌥⌘ ←/→), other screen + maximize (⌃⌥⌘ ↩)</td><td>Built</td></tr>
 <tr><td>Fill toggle (⌃⌘ F), including leaving macOS full screen</td><td>Built</td></tr>
 <tr><td>Performance menu: per-stage latency, median, p95, memory, CPU</td><td>Built</td></tr>
-<tr><td>Hammerspoon handoff</td><td>Built</td></tr>
+<tr><td>Hammerspoon handoff</td><td>Built for the migration; removed once it was done</td></tr>
 <tr><td>Unit checks (geometry, history, shortcuts, config, stats)</td><td>47 checks pass</td></tr>
 <tr><td>Live test with real windows and key presses</td><td>Snapping confirmed by the user</td></tr>
 <tr><td>Step 4: cross-screen focus, same-app hover, ⌃⌥ M / H / N, ⌃⌥⇧ arrows (SkyLight single-window focus, listen-only mouse tap on its own thread)</td><td>Built; handed off from Hammerspoon</td></tr>
@@ -363,7 +357,7 @@
 <tr><td>Step 8: gestures. MultitouchSupport loaded at runtime; 96-byte touch records validated against the callback's frame number on the first frames (mismatch = gestures off); "net" recognizer with swipe / lift trigger, allocation-free; restart on wake; App Exposé via CoreDockSendNotification; Dock gesture settings read per swipe; gesture log in the menu; tuning imported from Hammerspoon</td><td>Built; handed off from Hammerspoon</td></tr>
 <tr><td>Unit checks</td><td>460 pass</td></tr>
 </tbody></table>
-<p class="callout">Still in Hammerspoon: help panel, layouts (⌃⌥ 1/2), Gesture Lab (idle while Monarch runs). Its ⌃⌥ / help panel shows its own auto-focus ON/OFF flags, not Monarch's, until the help panel moves.</p>
+<p class="callout">History: everything listed above has moved into Monarch and the Hammerspoon integration has been removed. (Old note: still in Hammerspoon at the time: help panel, layouts (⌃⌥ 1/2), Gesture Lab (idle while Monarch runs). Its ⌃⌥ / help panel shows its own auto-focus ON/OFF flags, not Monarch's, until the help panel moves.)</p>
 </div>
 
 <h2>14. Apple documentation and references</h2>

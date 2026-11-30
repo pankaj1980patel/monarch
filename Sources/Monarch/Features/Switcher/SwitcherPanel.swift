@@ -1,14 +1,23 @@
 import AppKit
+import MonarchCore
 
 /// One switcher tile.
 struct SwitcherItem {
     let id: CGWindowID
     let appName: String
     let title: String
+    /// Under the icon: `heading`, and `detail` on a second line (VS Code: folder, then file).
+    var heading: String { lines.heading }
+    var detail: String? { lines.detail }
+    let lines: (heading: String, detail: String?)
     let icon: NSImage?
     let onBuiltin: Bool        // screen dot colour: MacBook green, monitor blue
     let workspace: Int
     let workspaceShown: Bool
+    /// Minimized: listed last, drawn faded; `workspace` is where it was minimized from when
+    /// `originKnown`.
+    var minimized = false
+    var originKnown = false
 }
 
 /// The ⌘Tab panel: Liquid Glass (macOS 26), icons in a row, screen dot and workspace badge on
@@ -18,9 +27,9 @@ struct SwitcherItem {
 /// selection only redraws this one view.
 @MainActor
 final class SwitcherPanel {
-    // Same proportions as the Hammerspoon switcher.
+    // Proportions of the panel.
     enum G {
-        static let pad: CGFloat = 24, cell: CGFloat = 116, icon: CGFloat = 84, titleH: CGFloat = 18
+        static let pad: CGFloat = 24, cell: CGFloat = 116, icon: CGFloat = 84, titleH: CGFloat = 18, detailH: CGFloat = 15
         static let legend: CGFloat = 24, footer: CGFloat = 34, radius: CGFloat = 34
         static let monitor = NSColor(red: 0.30, green: 0.62, blue: 1.00, alpha: 1)
         static let macbook = NSColor(red: 0.36, green: 0.86, blue: 0.52, alpha: 1)
@@ -75,7 +84,8 @@ final class SwitcherPanel {
         let scale = min(1, (screenFrame.width * 0.92 - G.pad * 2) / (n * G.cell))
         let cell = G.cell * scale
         let top = twoScreens ? G.legend : 0
-        let tileH = cell + G.titleH
+        // A second line under the icons when any tile has one.
+        let tileH = cell + G.titleH + (items.contains { $0.detail != nil } ? G.detailH : 0)
         let w = n * cell + G.pad * 2
         let h = top + tileH + G.pad * 2 + G.footer
         let frame = NSRect(x: (screenFrame.midX - w / 2).rounded(), y: (screenFrame.midY - h / 2).rounded(), width: w, height: h)
@@ -102,13 +112,24 @@ final class SwitcherPanel {
     }
 
     func show() { panel.orderFrontRegardless() }
-    func hide() { panel.orderOut(nil) }
+
+    /// Hides it and lets go of the drawn tiles: with many windows that bitmap is several MB
+    /// (about 6 MB for a full-width row on a Retina screen). Shrinking the panel drops the view's
+    /// backing store; the next `load` sizes it again and the tiles are redrawn.
+    func hide() {
+        panel.orderOut(nil)
+        view.clear()
+        let tiny = NSRect(x: 0, y: 0, width: 1, height: 1)
+        panel.setFrame(tiny, display: false)
+        glass.frame = tiny
+        view.frame = tiny
+    }
 
     /// Screen rect of the panel in AX coordinates is not needed: clicks arrive through the view.
     func contains(screenPoint p: NSPoint) -> Bool { panel.isVisible && panel.frame.contains(p) }
 }
 
-/// Draws the tiles. Flipped, so y grows downwards like the Hammerspoon layout.
+/// Draws the tiles. Flipped, so y grows downwards.
 @MainActor
 private final class SwitcherView: NSView {
     var onHover: ((Int) -> Void)?
@@ -131,6 +152,13 @@ private final class SwitcherView: NSView {
         self.tileH = tileH
         needsDisplay = true
         updateTrackingAreas()
+    }
+
+    /// Forgets the tiles (and their icons) and the drawn bitmap.
+    func clear() {
+        items = []
+        selected = 0
+        layer?.contents = nil
     }
 
     /// Repaints only the old and new tile and the footer, not every tile and its shadow.
@@ -204,8 +232,8 @@ private final class SwitcherView: NSView {
             if let icon = item.icon {
                 // The shadow is baked into the cached bitmap (AppIcons): a plain image copy here.
                 let m = AppIcons.shadowMargin * (iconSize / SwitcherPanel.G.icon)
-                icon.draw(in: iconRect.insetBy(dx: -m, dy: -m), from: .zero, operation: .sourceOver, fraction: 1,
-                          respectFlipped: true, hints: nil)
+                icon.draw(in: iconRect.insetBy(dx: -m, dy: -m), from: .zero, operation: .sourceOver,
+                          fraction: item.minimized ? 0.45 : 1, respectFlipped: true, hints: nil)
             }
             let screenColor = item.onBuiltin ? G.macbook : G.monitor
             if top > 0 {                                                     // screen dot, top-right
@@ -216,12 +244,16 @@ private final class SwitcherView: NSView {
             let bp = NSBezierPath(roundedRect: badge, xRadius: 6, yRadius: 6)
             screenColor.withAlphaComponent(item.workspaceShown ? 0.95 : 0.45).setFill(); bp.fill()
             NSColor(red: 0.08, green: 0.08, blue: 0.1, alpha: 0.9).setStroke(); bp.lineWidth = 1.5; bp.stroke()
-            text("\(item.workspace)", at: badge.offsetBy(dx: 0, dy: 1.5), size: 11.5, weight: .bold,
+            text(item.workspace == ParkedWindow.scratchpadWorkspace ? "S" : "\(item.workspace)", at: badge.offsetBy(dx: 0, dy: 1.5), size: 11.5, weight: .bold,
                  alpha: item.workspaceShown ? 1 : 0.8, align: .center)
-            // Title under the icon.
-            let t = item.title.isEmpty ? item.appName : item.title
+            // Title under the icon; VS Code: its folder, and the rest of the title below.
+            let t = item.heading.isEmpty ? item.appName : item.heading
             text(t, at: NSRect(x: cx + 6, y: iy + cell - 2, width: cell - 12, height: G.titleH),
-                 size: 10.5, weight: .regular, alpha: i == selected ? 1 : 0.5, align: .center)
+                 size: 10.5, weight: item.detail != nil ? .semibold : .regular, alpha: i == selected ? 1 : 0.5, align: .center)
+            if let d = item.detail {
+                text(d, at: NSRect(x: cx + 6, y: iy + cell - 2 + G.titleH - 2, width: cell - 12, height: G.detailH),
+                     size: 9.5, weight: .regular, alpha: i == selected ? 0.75 : 0.38, align: .center)
+            }
         }
 
         // Footer: app name, title, workspace.
@@ -235,9 +267,14 @@ private final class SwitcherView: NSView {
             footer.append(NSAttributedString(string: "   " + s.title, attributes: [
                 .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor(white: 1, alpha: 0.55)]))
         }
-        footer.append(NSAttributedString(string: "   ·  workspace \(s.workspace)" + (s.workspaceShown ? "" : " (hidden)"), attributes: [
+        let place = s.minimized ? (s.originKnown ? "   ·  minimized, from workspace \(s.workspace)" : "   ·  minimized")
+            : s.workspace == ParkedWindow.scratchpadWorkspace ? "   ·  scratchpad (hidden)"
+            : "   ·  workspace \(s.workspace)" + (s.workspaceShown ? "" : " (hidden)")
+        footer.append(NSAttributedString(string: place, attributes: [
             .font: NSFont.systemFont(ofSize: 12, weight: .bold),
             .foregroundColor: s.workspaceShown ? NSColor(red: 0.45, green: 0.68, blue: 1, alpha: 1) : NSColor(white: 1, alpha: 0.45)]))
+        footer.append(NSAttributedString(string: "     ⌘W close · ⌘Q quit app", attributes: [
+            .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor(white: 1, alpha: 0.35)]))
         footer.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: footer.length))
         footer.draw(with: NSRect(x: G.pad, y: G.pad + top + tileH + 12, width: bounds.width - G.pad * 2, height: G.footer - 10),
                     options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])

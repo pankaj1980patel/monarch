@@ -17,6 +17,17 @@ final class HotkeyManager {
     private var tempRefs: [EventHotKeyRef] = []
     private var tempHandlers: [UInt32: () -> Void] = [:]
     private var actions: [UInt32: Action] = [:]
+    // App shortcuts (config.jsonc "appShortcuts"), ids from 500: key -> bundle id.
+    private var appRefs: [EventHotKeyRef] = []
+    private var apps: [UInt32: String] = [:]
+    /// Called with the bundle id of the app an app shortcut opens.
+    var appHandler: ((String) -> Void)?
+    /// App shortcuts that registered, and those another app holds.
+    private(set) var appRegistrations: [(key: String, app: String, ok: Bool)] = []
+    // keyGrid "both": the left-hand grid keys for the same actions, ids from 600.
+    private var extraRefs: [EventHotKeyRef] = []
+    /// Extra grid keys that registered, and those another app holds.
+    private(set) var extraRegistrations: [(action: Action, shortcut: Shortcut, ok: Bool)] = []
     private var eventHandler: EventHandlerRef?
     private static let signature: OSType = 0x4D4E_5243   // 'MNRC'
 
@@ -55,6 +66,57 @@ final class HotkeyManager {
         refs.removeAll()
         actions.removeAll()
         registrations.removeAll()
+        unregisterApps()
+        unregisterExtras()
+    }
+
+    /// Lets go of every shortcut at the system level for a moment (the shortcut recorder),
+    /// keeping `registrations` so nothing else reads it as "shortcuts off". `register` ends it.
+    func suspend() {
+        for r in refs + appRefs + extraRefs { UnregisterEventHotKey(r) }
+        refs.removeAll(); appRefs.removeAll(); extraRefs.removeAll()
+    }
+
+    /// Second keys for actions (keyGrid "both"). Replaces any previous set; call after `register`.
+    func registerExtras(_ list: [(Action, Shortcut)]) {
+        unregisterExtras()
+        for (i, (action, shortcut)) in list.enumerated() {
+            let id = UInt32(600 + i)
+            var ref: EventHotKeyRef?
+            let ok = RegisterEventHotKey(shortcut.keyCode, shortcut.modifiers,
+                                         EventHotKeyID(signature: Self.signature, id: id),
+                                         GetEventDispatcherTarget(), 0, &ref) == noErr && ref != nil
+            if ok, let ref { extraRefs.append(ref); actions[id] = action }
+            extraRegistrations.append((action, shortcut, ok))
+        }
+    }
+
+    private func unregisterExtras() {
+        for r in extraRefs { UnregisterEventHotKey(r) }
+        extraRefs.removeAll()
+        for id in actions.keys where (600..<1000).contains(id) { actions[id] = nil }
+        extraRegistrations.removeAll()
+    }
+
+    /// Registers the app shortcuts. Replaces any previous set; call after `register`.
+    func registerApps(_ list: [(key: String, shortcut: Shortcut, app: String)]) {
+        unregisterApps()
+        for (i, item) in list.enumerated() {
+            let id = UInt32(500 + i)
+            var ref: EventHotKeyRef?
+            let ok = RegisterEventHotKey(item.shortcut.keyCode, item.shortcut.modifiers,
+                                         EventHotKeyID(signature: Self.signature, id: id),
+                                         GetEventDispatcherTarget(), 0, &ref) == noErr && ref != nil
+            if ok, let ref { appRefs.append(ref); apps[id] = item.app }
+            appRegistrations.append((item.key, item.app, ok))
+        }
+    }
+
+    private func unregisterApps() {
+        for r in appRefs { UnregisterEventHotKey(r) }
+        appRefs.removeAll()
+        apps.removeAll()
+        appRegistrations.removeAll()
     }
 
     /// Registers keys that exist only for a moment (while a panel is open). Replaces any previous set.
@@ -79,6 +141,7 @@ final class HotkeyManager {
 
     private func fire(_ id: UInt32, _ time: Double) {
         if let temp = tempHandlers[id] { temp(); return }
+        if let app = apps[id] { appHandler?(app); return }
         guard let action = actions[id] else { return }
         handler?(action, time)
     }

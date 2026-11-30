@@ -154,7 +154,7 @@ final class DockState {
         }
     }
 
-    /// Primary path: the Dock's own notification (private, the same one Hammerspoon and other
+    /// Primary path: the Dock's own notification (private, the same one other
     /// window managers use). Fallback, only if the Dock didn't react: the user's App Exposé
     /// keyboard shortcut, and only if one is enabled in System Settings.
     private func toggleAppExpose(expect: Mode, log: @escaping (String) -> Void) -> Bool {

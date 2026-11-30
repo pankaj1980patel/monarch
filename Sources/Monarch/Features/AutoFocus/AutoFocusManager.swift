@@ -1,7 +1,7 @@
 import AppKit
 import MonarchCore
 
-/// Cross-screen focus, same-app hover focus, ⌃⌥ N and directional focus.
+/// Cross-screen focus, same-app hover focus, ⌥ G and directional focus.
 ///
 /// Decisions use only the engine's cached state (updated by notifications), so the mouse path
 /// never asks an app anything. The z-order query (one WindowServer call) runs only as the last
@@ -18,9 +18,9 @@ final class AutoFocusManager {
     private(set) var crossScreen = true
     private(set) var sameAppHover = false
     private(set) var tapFailed = false
-    private var active = false        // false while Monarch's shortcuts are off (Hammerspoon owns focus then)
+    private var active = false        // false while Monarch's shortcuts are off
 
-    /// Saves toggle changes to config.json.
+    /// Saves toggle changes to config.jsonc.
     var onToggle: ((_ cross: Bool, _ hover: Bool) -> Void)?
 
     init(engine: WindowEngine, displays: DisplayManager, perf: PerformanceMonitor, toast: Toast) {
@@ -90,6 +90,7 @@ final class AutoFocusManager {
     // MARK: Actions (shortcuts)
 
     func perform(_ action: Action, eventTime: Double) {
+        if let dir = action.swapDirection { swap(dir); return }
         switch action {
         case .toggleCrossScreenFocus:
             crossScreen.toggle()
@@ -142,6 +143,12 @@ final class AutoFocusManager {
               let display = displays.displays.first(where: { $0.id == displayID }) else { return }
         let start = PerformanceMonitor.now()
         if let f = engine.focusedID { record(f) }   // the screen we left: remember what was in use
+        // That screen shows a full-screen Space: its window is what's there. A desktop window
+        // would make macOS leave the full-screen Space.
+        if let full = engine.fullScreenShowing(on: display) {
+            if full != engine.focusedID { focus(full, metric: "6 focus: screen crossed → window focused", since: start) }
+            return
+        }
         guard let target = FocusLogic.windowForScreen(
             display, displays: displays.displays, focused: engine.focusedID,
             windows: candidates(), history: history, zOrder: { Self.zOrder() }) else { return }
@@ -167,7 +174,7 @@ final class AutoFocusManager {
         focus(top, metric: "7 focus: hover → window focused", since: start)
     }
 
-    // MARK: ⌃⌥ N and ⌃⌥⇧ arrows
+    // MARK: ⌥ G and ⌃⌥ W/A/D/X
 
     private func focusOtherScreen(_ eventTime: Double) {
         let list = displays.displays
@@ -183,10 +190,12 @@ final class AutoFocusManager {
         CGAssociateMouseAndMouseCursorPosition(1)
         tracker.setCurrent(target.id)
         if let f = engine.focusedID { record(f) }
-        if let id = FocusLogic.windowForScreen(target, displays: list, focused: engine.focusedID,
+        if let full = engine.fullScreenShowing(on: target) {           // that screen shows a full-screen Space
+            focus(full, metric: "8 focus: ⌥ G → window focused", since: eventTime)
+        } else if let id = FocusLogic.windowForScreen(target, displays: list, focused: engine.focusedID,
                                                windows: candidates(), history: history,
                                                zOrder: { Self.zOrder() }) {
-            focus(id, metric: "8 focus: ⌃⌥ N → window focused", since: eventTime)
+            focus(id, metric: "8 focus: ⌥ G → window focused", since: eventTime)
         }
     }
 
@@ -202,7 +211,51 @@ final class AutoFocusManager {
                 && list.contains { FocusLogic.visibleFraction(c.frame, on: $0.frame) >= FocusLogic.minVisibleFraction }
         }
         guard let id = FocusLogic.window(in: direction, from: f.frame, candidates: pool) else { NSSound.beep(); return }
-        focus(id, metric: "9 focus: ⌃⌥⇧ arrow → window focused", since: eventTime)
+        focus(id, metric: "9 focus: ⌃⌥ W/A/D/X → window focused", since: eventTime)
+    }
+
+    /// ⌃⌥⇧ W/A/D/X: the focused window and its neighbour (same geometry as directional focus)
+    /// trade frames. Focus stays on the focused window. Frames come from the window server
+    /// (never behind), the moves run on each app's own queue.
+    private func swap(_ direction: FocusLogic.Direction) {
+        // The focused window comes from the frontmost app itself, as snapping does: the cached
+        // engine.focusedID was seen pointing at another app's window (a swap then moved a
+        // window of an app that wasn't even in front).
+        guard let front = NSWorkspace.shared.frontmostApplication else { return }
+        let app = engine.app(for: front.processIdentifier, name: front.localizedName ?? "?")
+        app.queue.async { @Sendable in
+            let win = AX.element(app.element, kAXFocusedWindowAttribute) ?? AX.element(app.element, kAXMainWindowAttribute)
+            let id = win.flatMap { AX.windowID($0) }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let id else { NSSound.beep(); return }
+                    self.swap(direction, focused: id)
+                }
+            }
+        }
+    }
+
+    private func swap(_ direction: FocusLogic.Direction, focused fid: CGWindowID) {
+        guard !engine.windows.isEmpty else { return }
+        let list = displays.displays
+        let live = WindowList.onScreen()
+        let frames = Dictionary(live.map { ($0.id, $0.frame) }, uniquingKeysWith: { a, _ in a })
+        guard let own = frames[fid], let w = engine.windows[fid] else { NSSound.beep(); return }
+        let pool = candidates().values.compactMap { c -> FocusCandidate? in
+            guard let f = frames[c.id], list.contains(where: { FocusLogic.visibleFraction(f, on: $0.frame) >= FocusLogic.minVisibleFraction })
+            else { return nil }
+            return FocusCandidate(id: c.id, pid: c.pid, frame: f, isMinimized: c.isMinimized, appHidden: c.appHidden)
+        }
+        let me = FocusCandidate(id: fid, pid: w.pid, frame: own, isMinimized: false, appHidden: false)
+        guard let plan = WindowSwap.plan(direction, focused: me, candidates: pool),
+              let other = engine.windows[plan.neighbour] else { NSSound.beep(); return }
+        for (id, pid, frame) in [(fid, w.pid, plan.focusedFrame), (plan.neighbour, other.pid, plan.neighbourFrame)] {
+            guard let app = engine.apps[pid] else { continue }
+            app.queue.async { @Sendable in
+                guard let win = app.element(for: id), let current = AX.frame(win) else { return }
+                WindowMover.apply(frame, to: win, app: app.element, current: current)
+            }
+        }
     }
 
     // MARK: Helpers
@@ -210,12 +263,13 @@ final class AutoFocusManager {
     private func focus(_ id: CGWindowID, metric: String, since start: Double) {
         guard let w = engine.windows[id], let app = engine.apps[w.pid] else { return }
         if let d = Geometry.display(for: w.frame, in: displays.displays) { history.record(window: id, display: d.id) }
-        // Focused from now on, not when macOS confirms: a second quick ⌃⌥⇧ arrow then starts
+        // Focused from now on, not when macOS confirms: a second quick ⌃⌥ W/A/D/X then starts
         // from this window (it used to start again from the old one, so moved only one step).
         // Short: auto focus moves no windows, so macOS confirms within a few round trips. While
         // it's pending, other focus changes (a click) are left out of the recent windows.
         engine.noteFocusing(id, for: 0.4)
-        WindowFocuser.focus(id, of: app, perf: perf, metric: metric, since: start)
+        WindowFocuser.focus(id, of: app, perf: perf, metric: metric, since: start,
+                            otherSpace: engine.needsSpaceSwitch(to: id, displays: displays.displays))
     }
 
     private func candidates() -> [UInt32: FocusCandidate] {

@@ -1,4 +1,4 @@
-/// The shortcut sheet (⌃⌥ /): sections of "keys  description" lines in two balanced columns.
+/// The shortcut sheet (⌥ ?): sections of "keys  description" lines in two balanced columns.
 public enum HelpSheet {
     public struct Row: Sendable, Equatable {
         public let keys: String; public let text: String
@@ -14,7 +14,8 @@ public enum HelpSheet {
         public init(cross: Bool, hover: Bool) { self.cross = cross; self.hover = hover } }
 
     /// Builds the sections from the live bindings (a rebound or disabled key shows as it is).
-    public static func sections(bindings: [Action: Shortcut], states: States, gestures: Bool) -> [Section] {
+    public static func sections(bindings: [Action: Shortcut], states: States, gestures: Bool,
+                                alsoLeftGrid: Bool = false) -> [Section] {
         func k(_ a: Action) -> String? { bindings[a]?.description }
         func row(_ a: Action, _ text: String) -> Row? { k(a).map { Row(keys: $0, text: text) } }
         /// "⌥ 1" … "⌥ 9" as one row "⌥ 1…9", when all nine follow the pattern; "⌥ 1…9, 0" when
@@ -31,12 +32,28 @@ public enum HelpSheet {
             let r = rows.compactMap { $0 }
             if !r.isEmpty { out.append(Section(title: title, rows: r)) }
         }
+        // The rule behind the default keys, for whichever grid is in use; left out once the
+        // user has moved the grid keys.
+        let right = bindings[.snapLeft] == Shortcut("alt+k"), left = bindings[.snapLeft] == Shortcut("alt+a")
+        if right || left {
+            let grid = right ? ["I O P", "K L ;", ", . /"] : ["Q W E", "A S D", "Z X C"]
+            let rows = alsoLeftGrid && right ? zip(grid, ["Q W E", "A S D", "Z X C"]).map { "\($0)  ·  \($1)" } : grid
+            let mid = right ? "L" : "S", edges = right ? "O K ; ." : "W A D X"
+            add("How the keys work (thumb on ⌥)", [
+                Row(keys: "⌥", text: "Place the window · go to a workspace"),
+                Row(keys: "⌥⇧", text: "Other screen · send the window to a workspace"),
+                Row(keys: "⌃⌥  ⌃⌥⇧", text: "Focus the window that way · swap with it"),
+                Row(keys: "⌥⌘", text: "Step through workspaces · overview"),
+                Row(keys: rows[0], text: "The keys are the screen:  ↖ ↑ ↗"),
+                Row(keys: rows[1], text: "← ▣ →   (\(mid): maximize, again: center · repeat \(edges): ½ → ⅓ → ⅔)"),
+                Row(keys: rows[2], text: "↙ ↓ ↘")])
+        }
         add("Auto focus (mouse)", [
             row(.toggleCrossScreenFocus, "Cross-screen focus on/off" + on(states.cross)),
             row(.toggleSameAppHover, "Same-app hover focus on/off" + on(states.hover))])
         add("Snap", [
             row(.snapLeft, "Left ½ → ⅓ → ⅔ (repeat)"), row(.snapRight, "Right ½ → ⅓ → ⅔ (repeat)"),
-            row(.snapTop, "Top half"), row(.snapBottom, "Bottom half"), row(.maximize, "Maximize"),
+            row(.snapTop, "Top ½ → ⅓ → ⅔ (repeat)"), row(.snapBottom, "Bottom ½ → ⅓ → ⅔ (repeat)"), row(.maximize, "Maximize (again: center)"),
             row(.center, "Center (70%)"), row(.topLeft, "Top-left ¼"), row(.topRight, "Top-right ¼"),
             row(.bottomLeft, "Bottom-left ¼"), row(.bottomRight, "Bottom-right ¼"),
             row(.leftThird, "Left ⅓"), row(.centerThird, "Center ⅓"), row(.rightThird, "Right ⅓"),
@@ -48,23 +65,38 @@ public enum HelpSheet {
             row(.focusWest, "Focus window left"), row(.focusEast, "Focus window right"),
             row(.focusNorth, "Focus window above"), row(.focusSouth, "Focus window below"),
             row(.fillToggle, "Full window (keeps other screen usable)")])
+        add("Resize and swap", [
+            row(.windowGrow, "Grow window"), row(.windowShrink, "Shrink window"),
+            row(.nudgeLeft, "Nudge window left"), row(.nudgeRight, "Nudge window right"),
+            row(.nudgeUp, "Nudge window up"), row(.nudgeDown, "Nudge window down"),
+            row(.swapWest, "Swap with window left"), row(.swapEast, "Swap with window right"),
+            row(.swapNorth, "Swap with window above"), row(.swapSouth, "Swap with window below")])
         add("Workspaces (per screen)", [
             family(.workspace1, .workspace9, .workspace10, "Show workspace N on screen under mouse (0 = 10)"),
             family(.moveToWorkspace1, .moveToWorkspace9, .moveToWorkspace10, "Send focused window to workspace N"),
             family(.sendAllToWorkspace1, .sendAllToWorkspace9, .sendAllToWorkspace10, "Send all windows on screen to workspace N"),
             family(.gatherApp1, .gatherApp9, .gatherApp10, "All windows of the focused app to workspace N"),
+            row(.workspaceBackAndForth, "Back to the previous workspace (again to return)"),
+            row(.workspaceNext, "Next workspace"), row(.workspacePrevious, "Previous workspace"),
+            family(.moveFollow1, .moveFollow9, .moveFollow10, "Send focused window to workspace N and go there"),
             gestures ? Row(keys: "4 fingers", text: "Swipe ← next / → previous workspace") : nil,
             row(.toggleOverview, "Overview" + (gestures ? " (also 3-finger swipe ↑)" : "")),
             gestures ? Row(keys: "3 fingers", text: "Swipe ↓ App Exposé (again to close)") : nil,
+            row(.scratchpadToggle, "Scratchpad window: show here / hide / focus"),
+            row(.scratchpadSet, "Make the focused window the scratchpad window (again to clear)"),
             row(.restoreAllWindows, "Bring back all hidden windows"),
-            row(.restoreAllWindowsAlt, "Bring back all hidden windows")])
+            k(.restoreAllWindows) == nil ? row(.restoreAllWindowsAlt, "Bring back all hidden windows") : nil])
         add("Switch (raises only one window)", [
             row(.switcherNext, "Last / next window (all workspaces)"),
             row(.switcherPrevious, "Previous window (all workspaces)"),
             row(.switcherWorkspaceNext, "Next window (this workspace)"),
-            row(.switcherWorkspacePrevious, "Previous window (this workspace)")])
+            row(.switcherWorkspacePrevious, "Previous window (this workspace)"),
+            k(.switcherNext) == nil ? nil : Row(keys: "⌘ W / ⌘ Q", text: "In the switcher: close the window / quit its app")])
+        add("Terminal", [
+            row(.openTerminal, "Open the terminal, or bring it forward"),
+            row(.newTerminalWindow, "New terminal window")])
         add("Helpers", [
-            row(.showHelp, "This sheet"), row(.reloadConfig, "Reload config.json"),
+            row(.showHelp, "This sheet"), row(.reloadConfig, "Reload config.jsonc"),
             row(.gestureStatus, "Gesture status and recent swipes")])
         return out
     }

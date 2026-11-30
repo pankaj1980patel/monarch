@@ -10,7 +10,7 @@ public struct Display: Sendable, Equatable {
     public let frame: CGRect
     /// Display minus menu bar and Dock.
     public let visibleFrame: CGRect
-    /// Stable display UUID (the same string Hammerspoon's screen:getUUID() returns).
+    /// Stable display UUID (CGDisplayCreateUUIDFromDisplayID).
     public let uuid: String
 
     public init(id: UInt32, name: String, isBuiltin: Bool, frame: CGRect, visibleFrame: CGRect, uuid: String = "") {

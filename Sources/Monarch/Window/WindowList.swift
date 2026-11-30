@@ -22,8 +22,22 @@ enum WindowList {
     /// On-screen normal windows with their current frames, front to back. Straight from the
     /// window server, so it's never behind: Monarch's own copy of a frame is updated only when
     /// the app's move notification has been read (and Chrome is slow to send those).
-    static func onScreen() -> [(id: UInt32, frame: CGRect)] {
-        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) else { return [] }
+    static func onScreen() -> [(id: UInt32, frame: CGRect)] { windows([.optionOnScreenOnly, .excludeDesktopElements]) }
+
+    /// Normal windows on every Space, front to back: while a full-screen Space shows, the
+    /// desktop's windows aren't "on screen", but they're still there.
+    static func everySpace() -> [(id: UInt32, frame: CGRect)] { windows([.optionAll, .excludeDesktopElements]) }
+
+    /// Whether the window is on the Space showing now (false for a window in another Space, such
+    /// as a full-screen one while the desktop shows, or the desktop's while a full-screen one does).
+    static func isOnScreen(_ id: UInt32) -> Bool {
+        guard let list = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(id)), CFArrayGetCount(list) > 0,
+              let v = value(dict(list, 0), kCGWindowIsOnscreen), CFGetTypeID(v) == CFBooleanGetTypeID() else { return false }
+        return CFBooleanGetValue(unsafeDowncast(v, to: CFBoolean.self))
+    }
+
+    private static func windows(_ options: CGWindowListOption) -> [(id: UInt32, frame: CGRect)] {
+        guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) else { return [] }
         let n = CFArrayGetCount(list)
         var out: [(id: UInt32, frame: CGRect)] = []
         out.reserveCapacity(n)

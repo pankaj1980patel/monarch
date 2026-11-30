@@ -11,6 +11,10 @@ final class SnapManager {
     private let displays: DisplayManager
     private let perf: PerformanceMonitor
     private let history = WindowHistory()
+    /// config.jsonc "gaps": around snapped and tiled windows (not the fill toggle, which is edge to edge).
+    var gaps = Gaps()
+    /// Apps with an "ignore" app rule: arrange leaves their windows alone (snapping the focused one stays allowed).
+    var isExcluded: (pid_t) -> Bool = { _ in false }
 
     init(engine: WindowEngine, displays: DisplayManager, perf: PerformanceMonitor) {
         self.engine = engine
@@ -28,7 +32,7 @@ final class SnapManager {
         guard let front = NSWorkspace.shared.frontmostApplication else { return }
         let app = engine.app(for: front.processIdentifier, name: front.localizedName ?? "?")
         let screens = displays.displays
-        let history = self.history, perf = self.perf
+        let history = self.history, perf = self.perf, gaps = self.gaps
         let queued = PerformanceMonitor.now()
 
         app.queue.async { @Sendable in
@@ -44,11 +48,38 @@ final class SnapManager {
             let id = AX.windowID(win) ?? CGWindowID(truncatingIfNeeded: CFHash(win))
 
             let moved = Self.run(action, win: win, id: id, current: current, display: display,
-                                 screens: screens, app: app, history: history)
+                                 screens: screens, app: app, history: history, gaps: gaps)
             if moved {
                 perf.record("3 AX work (move window)", since: started)
                 perf.record("4 total: key press → window moved", since: eventTime)
             }
+        }
+    }
+
+    /// `fullScreen: "fill"`: if the frontmost app's focused window is in macOS full screen,
+    /// take it out and fill its display (the ⌥ F path, so ⌥ F later restores its old frame).
+    /// Does nothing to a window that isn't in full screen. With `retry`, looks once more 0.7 s
+    /// later if it found none (focus may not have reached the new Space yet).
+    func fillIfFullScreen(retry: Bool) {
+        guard let front = NSWorkspace.shared.frontmostApplication,
+              front.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        let app = engine.app(for: front.processIdentifier, name: front.localizedName ?? "?")
+        let screens = displays.displays, history = self.history
+        app.queue.async { @Sendable in
+            guard let win = AX.element(app.element, kAXFocusedWindowAttribute) ?? AX.element(app.element, kAXMainWindowAttribute),
+                  AX.bool(win, "AXFullScreen") == true,
+                  let current = AX.frame(win),
+                  let display = Geometry.display(for: current, in: screens) else {
+                if retry {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+                        MainActor.assumeIsolated { self?.fillIfFullScreen(retry: false) }
+                    }
+                }
+                return
+            }
+            let id = AX.windowID(win) ?? CGWindowID(truncatingIfNeeded: CFHash(win))
+            Log.info(.workspaces, "\(app.name): left macOS full screen, filling \(display.name) instead (fullScreen: fill)")
+            _ = Self.fill(win: win, id: id, current: current, area: display.visibleFrame, app: app, history: history)
         }
     }
 
@@ -62,7 +93,7 @@ final class SnapManager {
 
         var picked: [ManagedWindow] = []
         for id in AutoFocusManager.zOrder() {                 // front to back
-            guard let w = engine.windows[id], !w.isMinimized, !engine.hiddenPIDs.contains(w.pid),
+            guard let w = engine.windows[id], !w.isMinimized, !engine.hiddenPIDs.contains(w.pid), !isExcluded(w.pid),
                   Geometry.display(for: w.frame, in: screens)?.id == display.id,
                   FocusLogic.visibleFraction(w.frame, on: display.frame) >= FocusLogic.minVisibleFraction
             else { continue }
@@ -71,7 +102,7 @@ final class SnapManager {
         }
         guard !picked.isEmpty else { beep(); return }
 
-        let frames = ArrangeLayout.frames(count: picked.count, in: display.visibleFrame)
+        let frames = ArrangeLayout.frames(count: picked.count, in: display.visibleFrame, gaps: gaps)
         var byApp: [pid_t: [(CGWindowID, CGRect)]] = [:]
         for (w, f) in zip(picked, frames) { byApp[w.pid, default: []].append((w.id, f)) }
 
@@ -97,15 +128,32 @@ final class SnapManager {
     /// Runs on the app's queue. Returns true if a frame was sent.
     nonisolated private static func run(_ action: Action, win: AXUIElement, id: CGWindowID, current: CGRect,
                                         display: Display, screens: [Display], app: TrackedApp,
-                                        history: WindowHistory) -> Bool {
+                                        history: WindowHistory, gaps: Gaps) -> Bool {
         let area = display.visibleFrame
         switch action {
+        case .windowGrow, .windowShrink:
+            return WindowMover.apply(WindowResize.resized(current, grow: action == .windowGrow, in: area),
+                                     to: win, app: app.element, current: current)
+
+        case .nudgeLeft, .nudgeRight, .nudgeUp, .nudgeDown:
+            guard let d = action.nudgeDirection else { return false }
+            return WindowMover.apply(WindowResize.nudged(current, dx: d.dx, dy: d.dy, in: area),
+                                     to: win, app: app.element, current: current)
+
         case .moveScreenWest, .moveScreenEast, .moveScreenNextMaximize:
             let dir: Geometry.Direction = action == .moveScreenWest ? .west : action == .moveScreenEast ? .east : .next
             guard let target = Geometry.neighbor(of: display, dir, in: screens) else { beep(); return false }
             let frame = action == .moveScreenNextMaximize
                 ? target.visibleFrame
                 : Geometry.map(current, from: area, to: target.visibleFrame)
+            return WindowMover.apply(frame, to: win, app: app.element, current: current)
+
+        case .maximize:
+            // A centered window borders nothing, so only the outer gap applies to it.
+            let frame = MaximizeToggle.target(
+                current: current,
+                maximized: Geometry.rect(for: UnitRect(0, 0, 1, 1), in: area, gaps: gaps),
+                centered: Geometry.rect(for: UnitRect(0.15, 0.15, 0.7, 0.7), in: area, gaps: Gaps(outer: gaps.outer, inner: 0)))
             return WindowMover.apply(frame, to: win, app: app.element, current: current)
 
         case .fillToggle:
@@ -120,11 +168,13 @@ final class SnapManager {
             case let .cycle(key, rects):
                 unit = rects[history.nextCycleIndex(key: key, window: id, count: rects.count, now: PerformanceMonitor.now())]
             }
-            return WindowMover.apply(Geometry.rect(for: unit, in: area), to: win, app: app.element, current: current)
+            // A centered window borders nothing, so only the outer gap applies to it.
+            let g = action == .center ? Gaps(outer: gaps.outer, inner: 0) : gaps
+            return WindowMover.apply(Geometry.rect(for: unit, in: area, gaps: g), to: win, app: app.element, current: current)
         }
     }
 
-    /// ⌃⌘F: fill the screen without macOS full screen (the other display stays usable);
+    /// ⌥ F: fill the screen without macOS full screen (the other display stays usable);
     /// press again to restore. A window already in macOS full screen is taken out and filled.
     nonisolated private static func fill(win: AXUIElement, id: CGWindowID, current: CGRect, area: CGRect,
                                          app: TrackedApp, history: WindowHistory) -> Bool {

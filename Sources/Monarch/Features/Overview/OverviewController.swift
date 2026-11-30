@@ -10,6 +10,10 @@ import MonarchCore
 /// - ← → ↑ ↓ select; ⇧ ← / → moves the selected window one card; hold Space + arrows carries
 ///   it (release Space to drop); ↩ goes; Space on a card switches; 1–9 switch; Esc closes
 ///   (drops a carried window first).
+/// - × on a row or panel tile closes that window; ⌘W / ⌘M / ⌘Q close, minimize or quit the
+///   app of the selected window. The overview stays open.
+/// - Windows on no card (minimized, app hidden, another Space, off screen) are in a panel along
+///   the bottom of the mouse's display; ↓ from the bottom row selects into it.
 ///
 /// Input is native: the panels take the keyboard without activating Monarch (non-activating,
 /// key-capable panels) and clicks land on the panels themselves, so nothing underneath is
@@ -20,7 +24,6 @@ final class OverviewController {
     private let displays: DisplayManager
     private let workspaces: WorkspaceManager
     private let perf: PerformanceMonitor
-    private let bridge: HammerspoonBridge
 
     fileprivate struct Screen {
         let display: Display
@@ -38,6 +41,13 @@ final class OverviewController {
     fileprivate var grabbed: CGWindowID?
     fileprivate var dropTarget: (screen: Int, card: Int)?
     private var keepWindow: CGWindowID?
+    /// Windows on no card, with why (see `otherWindows`), and the display whose strip shows them.
+    private var others: [(id: CGWindowID, reason: String)] = []
+    private var othersScreen = 0
+    private var othersPage = 0             // which page of the strip shows (it pages when full)
+    private var othersSize = CGSize.zero   // size of the display it's on
+    /// The keyboard selection inside the bottom panel (index into `others`); nil: on the cards.
+    private var stripSel: Int?
     private var openedAt: Double = 0
     private var gestureActive = false
     private var guardUntil: Double = 0
@@ -50,17 +60,15 @@ final class OverviewController {
     var isInteracting: Bool { interaction != nil }
 
     init(engine: WindowEngine, displays: DisplayManager, workspaces: WorkspaceManager,
-         perf: PerformanceMonitor, bridge: HammerspoonBridge) {
+         perf: PerformanceMonitor) {
         self.engine = engine
         self.displays = displays
         self.workspaces = workspaces
         self.perf = perf
-        self.bridge = bridge
         // Window frames settle a moment after moves: refresh (coalesced) while open.
         // Open: every change shows. Closed: only layout changes are worth preparing cards for;
         // title-only changes are picked up when it opens (images are cached per content).
         engine.onUpdate { [unowned self] _ in if isOpen { stateChanged() } }
-        engine.onLayoutChange { [unowned self] _ in if !isOpen { stateChanged() } }
         engine.onRemove { [unowned self] _ in stateChanged() }
     }
 
@@ -76,6 +84,8 @@ final class OverviewController {
         grabbed = nil
         dropTarget = nil
         keepWindow = nil                          // a selection kept from the last open isn't this one's
+        othersPage = 0
+        stripSel = nil
         rebuild(initialSelection: true)
         Motion.announce("Overview")
         DispatchQueue.main.async { [weak self] in self?.engine.pruneDeadWindows() }   // ghosts gone next refresh
@@ -87,7 +97,6 @@ final class OverviewController {
         // Keyboard goes to the panel on the mouse's display.
         let mouse = AutoFocusManager.cursor()
         (screens.first { $0.display.frame.contains(mouse) } ?? screens.first)?.panel.makeKey()
-        bridge.overviewChanged(open: true)
     }
 
     func close() {
@@ -97,7 +106,6 @@ final class OverviewController {
         grabbed = nil
         refreshWork?.cancel()
         for s in screens { s.panel.hide() }
-        bridge.overviewChanged(open: false)
     }
 
     // MARK: Interactive (three-finger swipe)
@@ -142,13 +150,11 @@ final class OverviewController {
             (screens.first { $0.display.frame.contains(mouse) } ?? screens.first)?.panel.makeKey()
             if i.opening {
                 openedAt = PerformanceMonitor.now()
-                bridge.overviewChanged(open: true)
             }
         } else {
             isOpen = false
             grabbed = nil
             refreshWork?.cancel()
-            if !i.opening { bridge.overviewChanged(open: false) }
         }
     }
 
@@ -164,21 +170,14 @@ final class OverviewController {
     /// Windows or workspaces changed. Open: refresh soon. Closed: prepare the cards in the
     /// background (batched, at most once a second), so opening only swaps in images that are
     /// already rendered.
+    /// While closed nothing is pre-rendered: the cards' bitmaps would be held for the whole time
+    /// the overview is closed. `open` and `beginInteractive` build them.
     private func stateChanged() {
-        if isOpen { scheduleRefresh(); return }
-        guard prerenderWork == nil else { return }
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.prerenderWork = nil
-            if !self.isOpen && self.workspaces.isActive { self.rebuild(initialSelection: true) }
-        }
-        prerenderWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: work)
+        if isOpen { scheduleRefresh() }
     }
-    private var prerenderWork: DispatchWorkItem?
 
-    /// Shortly after launch: build the panels and their cards, and have WindowServer create
-    /// the windows and blur, so the first open costs what every open costs.
+    /// Shortly after launch: build the panels, and have WindowServer create
+    /// the windows and blur (the cards are dropped again once that frame is up), so the first open costs what every open costs.
     func prewarm() {
         guard !isOpen, workspaces.isActive else { return }
         didPrewarm = true
@@ -188,7 +187,7 @@ final class OverviewController {
     /// After the launch prewarm, panels created for new displays are prewarmed too.
     private var didPrewarm = false
 
-    /// Hammerspoon's gesture code: fingers down / all lifted. With tap-to-click on, lifting
+    /// The gesture recognizer: fingers down / all lifted. With tap-to-click on, lifting
     /// three fingers after the swipe that opened the overview registers as a click.
     func gesture(active: Bool, guardSeconds: Double = 0.35) {
         gestureActive = active
@@ -210,16 +209,39 @@ final class OverviewController {
     private func rebuild(initialSelection: Bool) {
         let state = workspaces.state
         let list = displays.displays.sorted { ($0.frame.minY, $0.frame.minX) < ($1.frame.minY, $1.frame.minX) }
-        let live = WorkspaceManager.Live(WindowList.onScreen())   // one window-list fetch for all displays
+        let onScreen = WindowList.onScreen()
+        let live = WorkspaceManager.Live(onScreen)   // one window-list fetch for all displays
+        // A display showing a full-screen Space: its desktop's windows aren't "on screen" then,
+        // but they're still that workspace's (full-screen windows go on their own workspace's card).
+        lazy var everySpace = WorkspaceManager.Live(WindowList.everySpace())
         var built: [Screen] = []
-        for d in list {
+        let allCards = list.map { d -> [OverviewModel.Card] in
+            // Minimized windows are in the bottom panel (with the workspace they're from), not on cards.
             let parked = state.hidden.compactMap { k, e -> (id: UInt32, ws: Int, z: Int)? in
-                guard e.scr == d.uuid, let id = UInt32(k), engine.windows[id] != nil else { return nil }
+                guard e.scr == d.uuid, let id = UInt32(k), let w = engine.windows[id], !w.isMinimized else { return nil }
                 return (id, e.ws, e.z)
             }
-            let cards = OverviewModel.cards(active: state.activeWorkspace(d.uuid),
-                                            visible: workspaces.shownWindows(on: d, live: live), parked: parked)
-            let layout = OverviewModel.layout(cardCount: cards.count, size: d.frame.size)
+            let full = (state.fullScreen ?? [:]).compactMap { k, e -> (id: UInt32, ws: Int)? in
+                guard e.scr == d.uuid, let id = UInt32(k), engine.windows[id]?.isFullScreen == true else { return nil }
+                return (id, e.ws)
+            }
+            let here = engine.fullScreenShowing(on: d, onScreen: onScreen) != nil ? everySpace : live
+            return OverviewModel.cards(active: state.activeWorkspace(d.uuid),
+                                       visible: workspaces.shownWindows(on: d, live: here), parked: parked, fullScreen: full)
+        }
+        // Every other window goes in the strip along the bottom of the mouse's display, so no
+        // window is missing from the overview.
+        let onCards = Set(allCards.joined().flatMap(\.windows))
+        let mouse = AutoFocusManager.cursor()
+        othersScreen = list.firstIndex { $0.frame.contains(mouse) } ?? 0
+        othersSize = list.indices.contains(othersScreen) ? list[othersScreen].frame.size : .zero
+        others = otherWindows(excluding: onCards, live: live, connected: Set(list.map(\.uuid)))
+        if let i = stripSel { stripSel = others.isEmpty ? nil : min(i, others.count - 1) }
+        for (di, d) in list.enumerated() {
+            let cards = allCards[di]
+            var size = d.frame.size
+            if di == othersScreen, let l = othersLayout() { size.height -= l.reserve }
+            let layout = OverviewModel.layout(cardCount: cards.count, size: size)
             let shown = cards.map { $0.windows.count <= layout.maxRows ? $0.windows.count : max(0, layout.maxRows - 1) }
             let isNew = panels[d.id] == nil
             let panel = panels[d.id] ?? OverviewPanel(controller: self)
@@ -242,24 +264,80 @@ final class OverviewController {
         }
     }
 
+    /// Every tracked window that no card shows: minimized, its app hidden, on another Space or
+    /// in full screen, off every screen, or parked on a display that isn't connected. By app,
+    /// then title.
+    private func otherWindows(excluding onCards: Set<CGWindowID>, live: WorkspaceManager.Live,
+                              connected: Set<String>) -> [(id: CGWindowID, reason: String)] {
+        let own = ProcessInfo.processInfo.processIdentifier
+        let state = workspaces.state
+        let name = { (w: ManagedWindow) in self.engine.apps[w.pid]?.name ?? "" }
+        return engine.windows.values
+            .filter { $0.pid != own && !onCards.contains($0.id) }
+            .sorted { (name($0).lowercased(), $0.title, $0.id) < (name($1).lowercased(), $1.title, $1.id) }
+            .map { w in
+                let reason: String
+                if w.isMinimized { reason = workspaces.minimizedLabel(w.id).map { "minimized · from " + $0 } ?? "minimized" }
+                else if engine.hiddenPIDs.contains(w.pid) { reason = "app hidden" }
+                else if let e = state.parked(w.id), !connected.contains(e.scr) { reason = "display disconnected" }
+                else if live.frames[w.id] == nil { reason = "another Space or full screen" }
+                else { reason = "off screen" }
+                return (w.id, reason)
+            }
+    }
+
     fileprivate func content(for i: Int) -> OverviewContent {
         let s = screens[i]
         let cards = s.cards.enumerated().map { ci, card -> OverviewContent.CardContent in
-            let rows = card.windows.prefix(s.shownRows[ci]).map { id -> OverviewContent.Row in
-                let w = engine.windows[id]
-                let name = w.flatMap { engine.apps[$0.pid]?.name } ?? "?"     // stored when the app was tracked
-                return .init(id: id, appName: name, title: w?.title ?? "", icon: icon(w?.pid))
-            }
+            let rows = card.windows.prefix(s.shownRows[ci]).map(row)
             return .init(frame: s.layout.cardFrames[ci], card: card, rows: rows,
                          more: card.windows.count - s.shownRows[ci],
-                         isDropTarget: dropTarget.map { $0.screen == i && $0.card == ci } ?? false)
+                         isDropTarget: dropTarget.map { $0.screen == i && $0.card == ci } ?? false,
+                         label: card.isPlus ? "" : workspaces.names[card.workspace] ?? "")
         }
         var sel: OverviewContent.SelectionMark?
-        if selection.screen == i, selection.card < s.cards.count {
+        if stripSel == nil, selection.screen == i, selection.card < s.cards.count {
             let carrying = grabbed != nil && selection.row > 0
             sel = .init(card: selection.card, row: selection.row, carrying: carrying)
         }
-        return OverviewContent(name: s.display.name, cards: cards, layout: s.layout, selection: sel, version: contentVersion)
+        var content = OverviewContent(name: s.display.name, cards: cards, layout: s.layout, selection: sel, version: contentVersion)
+        if i == othersScreen, let l = othersLayout() {
+            content.othersLayout = l
+            content.othersTotal = others.count
+            if let k = stripSel.map({ $0 - l.first }), k >= 0, k < l.tiles.count { content.othersSelected = k }
+            content.others = others[l.first..<(l.first + l.tiles.count)].map { o in
+                .init(row: row(o.id), reason: o.reason)
+            }
+        }
+        return content
+    }
+
+    /// The strip's layout on its display, for the current page (nil when it has no windows).
+    private func othersLayout() -> OverviewModel.OthersLayout? {
+        OverviewModel.othersLayout(count: others.count, size: othersSize, page: othersPage)
+    }
+
+    private enum StripHit { case window(CGWindowID), nextPage, nothing }
+
+    /// What's under `p` in the bottom strip; nil when `p` is outside it.
+    private func stripHit(_ p: CGPoint) -> StripHit? {
+        guard othersScreen < screens.count, let l = othersLayout() else { return nil }
+        let d = screens[othersScreen].display.frame
+        let local = CGPoint(x: p.x - d.minX, y: p.y - d.minY)
+        guard l.strip.contains(local) else { return nil }
+        if let i = l.tiles.firstIndex(where: { $0.contains(local) }) { return .window(others[l.first + i].id) }
+        if l.more?.contains(local) == true { return .nextPage }
+        return .nothing
+    }
+
+    /// A window's row: bold label (its app, or for VS Code its folder; see `WindowLabel`), the
+    /// rest of its title, and its app's icon.
+    private func row(_ id: CGWindowID) -> OverviewContent.Row {
+        let w = engine.windows[id]
+        let name = w.flatMap { engine.apps[$0.pid]?.name } ?? "?"          // stored when the app was tracked
+        let bundle = w.flatMap { NSRunningApplication(processIdentifier: $0.pid)?.bundleIdentifier }
+        let l = WindowLabel.label(appName: name, bundleID: bundle, title: w?.title ?? "")
+        return .init(id: id, appName: l.bold, title: l.rest, icon: icon(w?.pid))
     }
 
     /// Shared cache of small bitmaps at the row icon size (dropped when the app quits).
@@ -311,14 +389,29 @@ final class OverviewController {
             if grabbed != nil { grabbed = nil; redrawSelection() } else { close() }
             return true
         }
+        if mods == [.command], !e.modifierFlags.contains(.shift), [13, 46, 12].contains(code) {   // ⌘W ⌘M ⌘Q
+            guard let id = keyboardWindow() else { NSSound.beep(); return true }
+            switch code {
+            case 13: WindowActions.close(id, engine: engine)
+            case 46: WindowActions.minimize(id, engine: engine)
+            default: WindowActions.quitApp(of: id, engine: engine)
+            }
+            return true
+        }
         guard mods.isEmpty else { return false }
+        if stripSel != nil { stripKey(e); return true }
         let shift = e.modifierFlags.contains(.shift)
         let held = grabbed != nil
         switch code {
         case 123: held || shift ? shiftWindow(dx: -1, dy: 0) : moveSelection(dx: -1, dy: 0)
         case 124: held || shift ? shiftWindow(dx: 1, dy: 0) : moveSelection(dx: 1, dy: 0)
         case 126: held ? shiftWindow(dx: 0, dy: -1) : moveSelection(dx: 0, dy: -1)
-        case 125: held ? shiftWindow(dx: 0, dy: 1) : moveSelection(dx: 0, dy: 1)
+        case 125:
+            if held { shiftWindow(dx: 0, dy: 1); break }
+            let before = selection
+            moveSelection(dx: 0, dy: 1)
+            // Already on the bottom row: ↓ goes into the bottom panel, at its current page.
+            if selection == before, let l = othersLayout() { selectStrip(l.first) }
         case 49:                                                                              // Space: hold to carry
             if e.isARepeat || held { return true }
             if let id = selectedWindow() { grabbed = id; redrawSelection() }
@@ -345,6 +438,94 @@ final class OverviewController {
             return true
         }
         return true
+    }
+
+    /// The window the keyboard selection is on: a row of a card, or a tile of the bottom panel.
+    private func keyboardWindow() -> CGWindowID? {
+        if let i = stripSel { return others.indices.contains(i) ? others[i].id : nil }
+        return selectedWindow()
+    }
+
+    /// The × under `p` (a card row's or a panel tile's): the window it closes.
+    private func closeHit(_ p: CGPoint) -> CGWindowID? {
+        for (si, s) in screens.enumerated() where s.display.frame.contains(p) {
+            let local = CGPoint(x: p.x - s.display.frame.minX, y: p.y - s.display.frame.minY)
+            for (ci, f) in s.layout.cardFrames.enumerated() where f.contains(local) {
+                for r in 0..<s.shownRows[ci] where OverviewModel.closeButton(row: r, card: f, layout: s.layout).contains(local) {
+                    return s.cards[ci].windows[r]
+                }
+            }
+            if si == othersScreen, let l = othersLayout() {
+                for (i, t) in l.tiles.enumerated() where OverviewModel.closeButton(tile: t).contains(local) {
+                    return others[l.first + i].id
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Keys while the selection is in the bottom panel: ← → move along it (turning pages),
+    /// ↑ goes back to the cards, ↩ opens the window. Other keys do nothing there.
+    ///
+    /// Carrying works there too: hold Space, then ↑ carries the window onto the card above it
+    /// (brought back first if minimized; from there the arrows carry it on as usual), and
+    /// ⇧ / Space + digit sends it to that workspace. A digit alone switches, as on the cards.
+    private func stripKey(_ e: NSEvent) {
+        guard let i = stripSel, others.indices.contains(i) else { return }
+        let code = Int(e.keyCode), id = others[i].id
+        let held = grabbed != nil
+        switch code {
+        case 123: if !held { selectStrip(max(0, i - 1)) }
+        case 124: if !held { selectStrip(min(others.count - 1, i + 1)) }
+        case 126:
+            if held { carryOutOfStrip(id) } else { stripSel = nil; redrawSelection() }
+        case 49:                                                        // Space: hold to carry
+            if !e.isARepeat, !held { grabbed = id; redrawSelection() }
+        case 36, 76: goOther(id)
+        default:
+            guard let action = OverviewModel.digitAction(keyCode: code, shift: e.modifierFlags.contains(.shift),
+                                                         carrying: held, windowSelected: true),
+                  othersScreen < screens.count else { return }
+            let s = screens[othersScreen]
+            switch action {
+            case let .send(n): placeFromStrip(id, on: s.display, workspace: n)
+            case let .show(n):
+                close()
+                workspaces.switchTo(n, on: s.display, eventTime: PerformanceMonitor.now())
+            }
+        }
+    }
+
+    /// Space + ↑ on a panel tile: onto the bottom card in the tile's column (the nearest one
+    /// when no card is right above it).
+    private func carryOutOfStrip(_ id: CGWindowID) {
+        guard othersScreen < screens.count, let l = othersLayout(), let i = stripSel else { return }
+        let s = screens[othersScreen]
+        let tile = l.tiles[max(0, min(i - l.first, l.tiles.count - 1))]
+        let frames = s.layout.cardFrames
+        guard !frames.isEmpty else { return }
+        let above = frames.indices.filter { frames[$0].minX <= tile.midX && tile.midX <= frames[$0].maxX }
+        let c = above.max { frames[$0].minY < frames[$1].minY }
+            ?? frames.indices.min { abs(frames[$0].midX - tile.midX) < abs(frames[$1].midX - tile.midX) }!
+        placeFromStrip(id, on: s.display, workspace: s.cards[c].workspace)
+    }
+
+    /// Moves a panel window onto workspace `n` of `display` (brought back first if it's
+    /// minimized or its app hidden); the selection follows it onto its card.
+    private func placeFromStrip(_ id: CGWindowID, on display: Display, workspace n: Int) {
+        keepWindow = id
+        stripSel = nil
+        workspaces.placeFromPanel(id, on: display, workspace: n)
+        rebuild(initialSelection: false)
+    }
+
+    /// Selects window `i` of the panel, turning to the page it's on.
+    private func selectStrip(_ i: Int) {
+        guard others.indices.contains(i), let perPage = OverviewModel.othersLayout(count: others.count, size: othersSize)?.tiles.count,
+              perPage > 0 else { return }
+        stripSel = i
+        othersPage = i / perPage
+        redrawSelection()
     }
 
     private func moveSelection(dx: Int, dy: Int) {
@@ -415,6 +596,12 @@ final class OverviewController {
         let hadDrop = dropTarget != nil
         dropTarget = nil
         let moved = abs(p.x - d.point.x) + abs(p.y - d.point.y) > 8
+        // × on a row or tile: close that window; the overview stays open and refreshes when it's gone.
+        if !moved, let id = closeHit(p), closeHit(d.point) == id {
+            if hadDrop { redrawSelection() }
+            WindowActions.close(id, engine: engine)
+            return
+        }
         let hit = hitTest(p)
         if let id = d.window, moved, let h = hit, let c = h.card {                        // drag & drop
             let s = screens[h.screen]
@@ -424,6 +611,15 @@ final class OverviewController {
             return
         }
         if hadDrop { redrawSelection() }
+        if let s = stripHit(p) {                                                           // bottom strip
+            guard !moved else { return }
+            switch s {
+            case .window(let id): goOther(id)
+            case .nextPage: othersPage += 1; redrawSelection()
+            case .nothing: break
+            }
+            return
+        }
         guard let h = hit, let c = h.card else { close(); return }                       // empty space
         if let id = h.window { goWindow(id) } else { goCard(h.screen, c) }
     }
@@ -454,6 +650,13 @@ final class OverviewController {
         workspaces.reveal(id)              // switches workspace if parked, then focuses only that window
     }
 
+    /// A window from the bottom strip: shown wherever it is (un-minimized, its app unhidden, its
+    /// Space switched to, or brought onto this display) and focused.
+    private func goOther(_ id: CGWindowID) {
+        close()
+        workspaces.bringBack(id)
+    }
+
     private func goCard(_ screen: Int, _ card: Int) {
         let s = screens[screen]
         close()
@@ -466,14 +669,24 @@ final class OverviewController {
 /// What one display's overview draws.
 struct OverviewContent {
     struct Row { let id: CGWindowID; let appName: String; let title: String; let icon: NSImage? }
-    struct CardContent { let frame: CGRect; let card: OverviewModel.Card; let rows: [Row]; let more: Int; let isDropTarget: Bool }
+    struct CardContent { let frame: CGRect; let card: OverviewModel.Card; let rows: [Row]; let more: Int; let isDropTarget: Bool
+        /// The workspace's name from config.jsonc ("" = none).
+        var label = "" }
     struct SelectionMark: Equatable { let card: Int; let row: Int; let carrying: Bool }
+    /// A window in the bottom strip and why it's on no card ("minimized", "app hidden", ...).
+    struct Other { let row: Row; let reason: String }
     let name: String
     let cards: [CardContent]
     let layout: OverviewModel.Layout
     let selection: SelectionMark?
     /// Same version = same cards; only the selection or drop target can differ.
     let version: Int
+    /// The bottom strip (only on one display): the windows that fit, how many there are in all.
+    var others: [Other] = []
+    var othersTotal = 0
+    var othersLayout: OverviewModel.OthersLayout?
+    /// The keyboard-selected tile on the strip's current page.
+    var othersSelected: Int?
 }
 
 /// Borderless panels can't normally become key; this one can, without activating Monarch.
@@ -544,6 +757,7 @@ private final class OverviewPanel {
                     guard let self, self.generation == gen else { return }
                     self.panel.orderOut(nil)
                     self.panel.alphaValue = 1
+                    self.view.purge()             // the window and blur stay warm; the cards don't
                 }
             }
         }
@@ -572,7 +786,7 @@ private final class OverviewPanel {
     func makeKey() { panel.makeKey(); panel.makeFirstResponder(view) }
     /// True if `window` is this display's panel (the one a key event came from).
     func owns(_ window: NSWindow?) -> Bool { window === panel }
-    func hide() { generation += 1; resetTransform(); panel.orderOut(nil) }
+    func hide() { generation += 1; resetTransform(); panel.orderOut(nil); view.purge() }
 
     // Interactive: window alpha plus a slight zoom of the content (1.04 → 1 as it opens).
 
@@ -662,6 +876,9 @@ private final class OverviewView: NSView {
     private var cardLayers: [CALayer] = []          // card (background, border, shadow)
     private var imageLayers: [CALayer] = []         // its text + icons
     private let ring = CAShapeLayer()
+    /// The bottom strip of windows on no card: one layer, its whole content in one image.
+    private let strip = CALayer()
+    private var stripKey: String?
     /// Rendered card images by content (pruned to the cards currently shown).
     private var images: [CardKey: CGImage] = [:]
     private var imageKeys: [CardKey?] = []
@@ -705,6 +922,25 @@ private final class OverviewView: NSView {
     static func axMouse() -> CGPoint { AutoFocusManager.cursor() }
 
     // MARK: Layers
+
+    /// Drops every card layer, the rendered card images and the header: the overview is closed
+    /// far more than it's open, so its bitmaps aren't kept. The next `apply` builds them again.
+    func purge() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for l in cardLayers { l.removeFromSuperlayer() }
+        cardLayers = []
+        imageLayers = []
+        imageKeys = []
+        images = [:]
+        header.contents = nil
+        headerKey = nil
+        strip.contents = nil
+        strip.isHidden = true
+        stripKey = nil
+        ring.isHidden = true
+        CATransaction.commit()
+    }
 
     func apply(_ c: OverviewContent, scale: CGFloat) {
         content = c
@@ -775,6 +1011,30 @@ private final class OverviewView: NSView {
         }
         images = images.filter { used.contains($0.key) }
 
+        // Bottom strip: windows on no card.
+        if let l = c.othersLayout {
+            if strip.superlayer == nil {
+                strip.anchorPoint = .zero
+                strip.cornerRadius = 16
+                strip.borderWidth = 1
+                strip.borderColor = Self.faint
+                strip.backgroundColor = Self.fill
+                root.insertSublayer(strip, below: ring)
+            }
+            strip.isHidden = false
+            strip.frame = flip(l.strip)
+            let key = "\(Int(l.strip.width))|\(Int(l.strip.height))|\(scale)|\(c.othersTotal)|\(l.page)|" + c.others.map { "\($0.row.id)\u{1}\($0.row.appName)\u{1}\($0.row.title)\u{1}\($0.reason)" }.joined(separator: "\u{2}")
+            if key != stripKey {
+                strip.contents = Self.renderStrip(c.others, total: c.othersTotal, layout: l, scale: scale)
+                strip.contentsScale = scale
+                stripKey = key
+            }
+        } else {
+            strip.isHidden = true
+            strip.contents = nil
+            stripKey = nil
+        }
+
         // Selection ring.
         if let s = c.selection, let r = Self.selectionRect(s, in: c) {
             let f = flip(r)
@@ -782,6 +1042,14 @@ private final class OverviewView: NSView {
             ring.strokeColor = s.carrying ? Self.green : CGColor(gray: 1, alpha: 0.95)
             if ring.frame.size != f.size {
                 ring.path = CGPath(roundedRect: CGRect(origin: .zero, size: f.size), cornerWidth: 11, cornerHeight: 11, transform: nil)
+            }
+            ring.frame = f
+        } else if let k = c.othersSelected, let l = c.othersLayout, k < l.tiles.count {
+            let f = flip(l.tiles[k].insetBy(dx: -3, dy: -3))
+            ring.isHidden = false
+            ring.strokeColor = CGColor(gray: 1, alpha: 0.95)
+            if ring.frame.size != f.size {
+                ring.path = CGPath(roundedRect: CGRect(origin: .zero, size: f.size), cornerWidth: 12, cornerHeight: 12, transform: nil)
             }
             ring.frame = f
         } else {
@@ -812,11 +1080,12 @@ private final class OverviewView: NSView {
         let w: Int, h: Int, scale: Int
         let workspace: Int, isPlus: Bool, isActive: Bool, count: Int, more: Int
         let rows: [String]
+        let label: String
         let rowsTop: Int, rowHeight: Int
         init(_ c: OverviewContent.CardContent, layout: OverviewModel.Layout, scale: CGFloat) {
             w = Int(c.frame.width); h = Int(c.frame.height); self.scale = Int(scale * 100)
             workspace = c.card.workspace; isPlus = c.card.isPlus; isActive = c.card.isActive
-            count = c.card.windows.count; more = c.more
+            count = c.card.windows.count; more = c.more; label = c.label
             rows = c.rows.map { "\($0.id)\u{1}\($0.appName)\u{1}\($0.title)" }
             rowsTop = Int(layout.rowsTop); rowHeight = Int(layout.rowHeight)
         }
@@ -844,10 +1113,65 @@ private final class OverviewView: NSView {
         render(size: size, scale: scale) {
             let header = NSMutableAttributedString(string: name + "   ", attributes: [
                 .font: NSFont.systemFont(ofSize: 22, weight: .bold), .foregroundColor: NSColor.white])
-            header.append(NSAttributedString(string: "click / ↩ go · drag, hold Space + arrows, or ⇧ 1…0, to move a window · Esc close", attributes: [
+            header.append(NSAttributedString(string: "click / ↩ go · drag, hold Space + arrows, or ⇧ 1…0, to move · ⌘W close · ⌘M minimize · ⌘Q quit app · Esc close", attributes: [
                 .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor(white: 1, alpha: 0.55)]))
             header.draw(with: NSRect(origin: .zero, size: size), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         }
+    }
+
+    /// The bottom strip: a label on the left, a tile per window (icon, app, title, why it's on
+    /// no card), and "+N more" when they don't all fit. Drawn in the strip's own coordinates.
+    fileprivate static func renderStrip(_ others: [OverviewContent.Other], total: Int,
+                                        layout l: OverviewModel.OthersLayout, scale: CGFloat) -> CGImage? {
+        render(size: l.strip.size, scale: scale) {
+            let o = l.strip.origin
+            let label = NSMutableAttributedString(string: "Not on a workspace\n", attributes: [
+                .font: NSFont.systemFont(ofSize: 13, weight: .bold), .foregroundColor: NSColor.white])
+            let pageNote = l.pages > 1 ? " · page \(l.page + 1)/\(l.pages)" : ""
+            label.append(NSAttributedString(string: "\(total) window\(total == 1 ? "" : "s") · click to show" + pageNote, attributes: [
+                .font: NSFont.systemFont(ofSize: 11.5), .foregroundColor: NSColor(white: 1, alpha: 0.55)]))
+            let labelW = (l.tiles.first ?? l.more ?? l.strip).minX - o.x - 24
+            label.draw(with: NSRect(x: 18, y: (l.strip.height - 36) / 2, width: max(0, labelW), height: 40),
+                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+
+            for (other, f) in zip(others, l.tiles) {
+                let r = f.offsetBy(dx: -o.x, dy: -o.y)
+                NSColor(white: 1, alpha: 0.06).setFill()
+                NSBezierPath(roundedRect: r, xRadius: 10, yRadius: 10).fill()
+                other.row.icon?.draw(in: NSRect(x: r.minX + 10, y: r.midY - 14, width: 28, height: 28), from: .zero,
+                                     operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+                let tx = r.minX + 46, tw = r.width - 54 - 22
+                drawClose(OverviewModel.closeButton(tile: r))
+                (other.row.appName as NSString).draw(with: NSRect(x: tx, y: r.minY + 6, width: tw, height: 16),
+                    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: [
+                    .font: NSFont.systemFont(ofSize: 12.5, weight: .bold), .foregroundColor: NSColor.white])
+                let title = other.row.title.isEmpty || other.row.title == other.row.appName ? "(no title)" : other.row.title
+                (title as NSString).draw(with: NSRect(x: tx, y: r.minY + 22, width: tw, height: 15),
+                    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: [
+                    .font: NSFont.systemFont(ofSize: 11.5), .foregroundColor: NSColor(white: 1, alpha: 0.65)])
+                (other.reason as NSString).draw(with: NSRect(x: tx, y: r.minY + 38, width: tw, height: 14),
+                    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: [
+                    .font: NSFont.systemFont(ofSize: 10.5, weight: .medium), .foregroundColor: NSColor(red: 1, green: 0.78, blue: 0.4, alpha: 0.9)])
+            }
+            if let m = l.more {
+                let r = m.offsetBy(dx: -o.x, dy: -o.y)
+                ("More ›  \(total - l.first - others.count > 0 ? "\(total - l.first - others.count) after these" : "back to first")" as NSString).draw(with: NSRect(x: r.minX + 12, y: r.midY - 9, width: r.width - 24, height: 18),
+                    options: [.usesLineFragmentOrigin], attributes: [
+                    .font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: NSColor(white: 1, alpha: 0.6)])
+            }
+        }
+    }
+
+    /// A small round × (the window's close button in the overview).
+    fileprivate static func drawClose(_ r: CGRect) {
+        NSColor(white: 1, alpha: 0.10).setFill()
+        NSBezierPath(ovalIn: r).fill()
+        let x = NSBezierPath()
+        let i = r.insetBy(dx: r.width * 0.32, dy: r.height * 0.32)
+        x.move(to: NSPoint(x: i.minX, y: i.minY)); x.line(to: NSPoint(x: i.maxX, y: i.maxY))
+        x.move(to: NSPoint(x: i.maxX, y: i.minY)); x.line(to: NSPoint(x: i.minX, y: i.maxY))
+        x.lineWidth = 1.6; x.lineCapStyle = .round
+        NSColor(white: 1, alpha: 0.75).setStroke(); x.stroke()
     }
 
     fileprivate static func renderCard(_ card: OverviewContent.CardContent, layout: OverviewModel.Layout, scale: CGFloat) -> CGImage? {
@@ -855,7 +1179,7 @@ private final class OverviewView: NSView {
         return render(size: size, scale: scale) {
             let w = size.width
             let n = card.card.windows.count
-            let head = NSMutableAttributedString(string: (card.card.isPlus ? "+" : "\(card.card.workspace)") + "   ", attributes: [
+            let head = NSMutableAttributedString(string: (card.card.isPlus ? "+" : "\(card.card.workspace)" + (card.label.isEmpty ? "" : " " + card.label)) + "   ", attributes: [
                 .font: NSFont.systemFont(ofSize: 24, weight: .bold), .foregroundColor: NSColor.white])
             let sub = card.card.isPlus ? "drop here → workspace \(card.card.workspace)"
                 : "\(n) window\(n == 1 ? "" : "s")" + (card.card.isActive ? "  ·  active" : "")
@@ -876,7 +1200,9 @@ private final class OverviewView: NSView {
                     t.append(NSAttributedString(string: row.title, attributes: [
                         .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor(white: 1, alpha: 0.6)]))
                 }
-                t.draw(with: NSRect(x: 52, y: ry + 9, width: w - 70, height: 20), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+                t.draw(with: NSRect(x: 52, y: ry + 9, width: w - 100, height: 20), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+                let r = card.rows.firstIndex { $0.id == row.id } ?? 0
+                drawClose(OverviewModel.closeButton(row: r, card: CGRect(origin: .zero, size: card.frame.size), layout: layout))
                 ry += layout.rowHeight
             }
             if card.more > 0 {

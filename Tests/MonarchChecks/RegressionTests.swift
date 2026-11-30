@@ -291,27 +291,6 @@ struct GestureRegressionTests {
         expect(back == c)
     }
 
-    func testHammerspoonImportValueTypes() {
-        let dflt = GestureConfig()
-        // Int values are accepted.
-        let a = GestureConfig(hammerspoon: ["sw3": 1, "sw4": 2, "ratio": 3, "guard": 1])
-        expect(a.threeFinger == 1 && a.fourFinger == 2 && a.ratio == 3 && a.clickGuard == 1)
-        // Doubles too.
-        let b = GestureConfig(hammerspoon: ["sw3": 0.05, "sw4": 0.15, "ratio": 1.75, "guard": 0.5, "trigger": "lift"])
-        expect(b.threeFinger == 0.05 && b.fourFinger == 0.15 && b.ratio == 1.75 && b.clickGuard == 0.5 && b.trigger == .lift)
-        // Strings are ignored (numbers only).
-        let c = GestureConfig(hammerspoon: ["sw3": "0.5", "sw4": "x", "ratio": "2", "guard": "1"])
-        expect(c.threeFinger == dflt.threeFinger && c.fourFinger == dflt.fourFinger)
-        expect(c.ratio == dflt.ratio && c.clickGuard == dflt.clickGuard)
-        // Empty dict and unknown trigger keep defaults.
-        expect(GestureConfig(hammerspoon: [:]) == dflt)
-        expect(GestureConfig(hammerspoon: ["trigger": "bogus"]).trigger == .swipe)
-        expect(GestureConfig(hammerspoon: ["trigger": 5]).trigger == .swipe)
-        // Keys Monarch owns are untouched by the import.
-        let d = GestureConfig(hammerspoon: ["sw3": 0.2])
-        expect(d.lockDistance == dflt.lockDistance && d.overviewTravel == dflt.overviewTravel && d.enabled)
-    }
-
     func testInteractiveDecisionBoundaries() {
         expect(InteractiveDecision.complete(progress: 0.5, velocity: 0))
         expect(!InteractiveDecision.complete(progress: 0.4999, velocity: 0))
@@ -515,31 +494,6 @@ struct WorkspaceRegressionTests {
 
     func testParkedWindowRelativeFrame() {
         expect(pw(1).relativeFrame == CGRect(x: 10, y: 20, width: 300, height: 200))
-    }
-
-    func testHammerspoonImportShape() {
-        let plist: [String: Any] = [
-            "active": ["U1": 3, "U2": 2.0],
-            "hidden": [
-                "10": ["ws": 2, "scr": "U1", "x": 5, "y": 6, "w": 700.5, "h": 500, "z": 4, "px": 100, "py": 200.5],
-                "11": ["ws": 4, "scr": "U1"],
-                "abc": ["ws": 2, "scr": "U1"],
-                "12": ["scr": "U1"],
-                "13": ["ws": 2],
-                "14": "junk",
-            ] as [String: Any],
-        ]
-        let s = WorkspaceState(hammerspoon: plist)
-        expect(s.activeWorkspace("U1") == 3 && s.activeWorkspace("U2") == 2)
-        expect(s.hidden.count == 2)
-        let a = s.hidden["10"]
-        expect(a?.ws == 2 && a?.scr == "U1" && a?.x == 5 && a?.w == 700.5 && a?.z == 4 && a?.px == 100 && a?.py == 200.5)
-        // Missing geometry gets defaults.
-        let b = s.hidden["11"]
-        expect(b?.x == 0 && b?.y == 0 && b?.w == 800 && b?.h == 600 && b?.z == 0 && b?.px == nil && b?.py == nil)
-        // Wrong shape / missing keys are skipped, empty plist is an empty state.
-        expect(WorkspaceState(hammerspoon: [:]) == WorkspaceState())
-        expect(WorkspaceState(hammerspoon: ["active": "bad", "hidden": 3]) == WorkspaceState())
     }
 
     func testParkingSpots() {
@@ -1111,7 +1065,7 @@ struct ActionRegressionTests {
         soft(Action.arrangeAll.arrangeCount == 0 && Action.arrangeAll.defaultShortcut == "ctrl+alt+cmd+0")
         soft(Action.restoreAllWindows.isWorkspaceAction)
         soft(Action.restoreAllWindows.switchWorkspace == nil && Action.restoreAllWindows.moveWorkspace == nil)
-        soft(Action.restoreAllWindows.defaultShortcut == "ctrl+alt+shift+0")
+        soft(Action.restoreAllWindows.defaultShortcut == "alt+shift+r")
         expect(ok)
     }
 
@@ -1137,7 +1091,7 @@ struct ActionRegressionTests {
             if a.isFocusAction { focus += 1 }
             if a.arrangeCount != nil { arranges += 1 }
         }
-        soft(switchers == 4 && workspaces == 42 && focus == 7 && arranges == 10)
+        soft(switchers == 4 && workspaces == 55 && focus == 7 && arranges == 10)
         expect(ok)
     }
 
@@ -1145,7 +1099,7 @@ struct ActionRegressionTests {
         var ok = true
         func soft(_ c: @autoclosure () -> Bool, line: Int = #line) { if !c() { ok = false; print("  soft check failed at line \(line)") } }
         var seen = Set<Shortcut>()
-        for a in Action.allCases where a != .sendAllToWorkspace10 {      // no default key
+        for a in Action.allCases where !ShortcutTests.unbound.contains(a) && a.moveFollowWorkspace == nil && a.nudgeDirection == nil {      // no default key
             let s = Shortcut(a.defaultShortcut)
             soft(s != nil)
             if let s { soft(seen.insert(s).inserted) }
@@ -1153,9 +1107,10 @@ struct ActionRegressionTests {
         }
         soft(Shortcut(Action.switcherNext.defaultShortcut)?.description == "⌘ ⇥")
         soft(Shortcut(Action.switcherWorkspacePrevious.defaultShortcut)?.description == "⇧⌘ `")
-        soft(Shortcut(Action.snapLeft.defaultShortcut)?.description == "⌃⌥ ←")
-        soft(Shortcut(Action.toggleOverview.defaultShortcut)?.description == "⌃⌥ Space")
-        soft(Shortcut(Action.showHelp.defaultShortcut)?.description == "⌃⌥ /")
+        soft(Shortcut(Action.snapLeft.defaultShortcut)?.description == "⌥ K")
+        soft(Shortcut(Action.toggleOverview.defaultShortcut)?.description == "⌥⌘ Space")
+        soft(Shortcut(Action.showHelp.defaultShortcut)?.description == "⌥⇧ /")
+        soft(Shortcut(Action.workspaceNext.defaultShortcut)?.description == "⌥⌘ ⇥")
         soft(Shortcut(Action.workspace3.defaultShortcut)?.description == "⌥ 3")
         soft(Shortcut(Action.moveToWorkspace3.defaultShortcut)?.description == "⌥⇧ 3")
         soft(Shortcut(Action.workspace10.defaultShortcut)?.description == "⌥ 0")
@@ -1178,6 +1133,14 @@ struct ActionRegressionTests {
         } else { soft(false) }
         if case .cycle(let key, let rects)? = SnapLayouts.plan(for: .snapRight) {
             soft(key == "right" && rects.count == 3 && rects[0] == UnitRect(0.5, 0, 0.5, 1))
+        } else { soft(false) }
+        // ⌥ W / ⌥ X cycle ½ → ⅓ → ⅔ like ⌥ A / ⌥ D, anchored to their edge.
+        if case .cycle(let key, let rects)? = SnapLayouts.plan(for: .snapTop) {
+            soft(key == "top" && rects == [UnitRect(0, 0, 1, 0.5), UnitRect(0, 0, 1, 1.0 / 3), UnitRect(0, 0, 1, 2.0 / 3)])
+        } else { soft(false) }
+        if case .cycle(let key, let rects)? = SnapLayouts.plan(for: .snapBottom) {
+            soft(key == "bottom" && rects.count == 3 && rects.allSatisfy { abs($0.y + $0.h - 1) < 1e-9 }
+                 && rects.map(\.h) == [0.5, 1.0 / 3, 2.0 / 3])
         } else { soft(false) }
         soft(SnapLayouts.plan(for: .maximize) == .unit(UnitRect(0, 0, 1, 1)))
         soft(SnapLayouts.plan(for: .fillToggle) == nil)
@@ -1202,7 +1165,7 @@ struct ConfigRegressionTests {
         var ok = true
         func soft(_ c: @autoclosure () -> Bool, line: Int = #line) { if !c() { ok = false; print("  soft check failed at line \(line)") } }
         let d = AppConfiguration()
-        soft(d.version == 1 && d.snappingEnabled && d.axTimeout == 0.25 && d.crossScreenFocus && !d.sameAppHover && d.gestures == nil)
+        soft(d.snappingEnabled && d.axTimeout == 0.25 && d.crossScreenFocus && !d.sameAppHover && d.gestures == nil)
         soft(d.bindings.count == Action.allCases.count)
         soft(d.bindings == AppConfiguration.defaultBindings)
         for a in Action.allCases { soft(d.bindings[a.rawValue] == a.defaultShortcut) }
@@ -1216,8 +1179,8 @@ struct ConfigRegressionTests {
     }
 
     func testScalarsDecode() throws {
-        let c = try decode(#"{"version":3,"snappingEnabled":false,"axTimeout":1.5,"crossScreenFocus":false,"sameAppHover":true}"#)
-        expect(c.version == 3 && !c.snappingEnabled && c.axTimeout == 1.5 && !c.crossScreenFocus && c.sameAppHover)
+        let c = try decode(#"{"snappingEnabled":false,"axTimeout":1.5,"crossScreenFocus":false,"sameAppHover":true}"#)
+        expect(!c.snappingEnabled && c.axTimeout == 1.5 && !c.crossScreenFocus && c.sameAppHover)
         expect(c.bindings == AppConfiguration.defaultBindings)
     }
 
@@ -1227,7 +1190,7 @@ struct ConfigRegressionTests {
         expect(r.errors.isEmpty)
         expect(!r.bindings.contains { $0.0 == .snapLeft })
         expect(r.bindings.first { $0.0 == .snapRight }?.1 == Shortcut("ctrl+cmd+right"))
-        expect(r.bindings.count == Action.allCases.count - 2)            // and send-all-to-10 has no default
+        expect(r.bindings.count == Action.allCases.count - 23)           // and 22 actions have no default
         // An action whose key was removed from the dictionary falls back to its default.
         var m = AppConfiguration()
         m.bindings.removeValue(forKey: "snap.left")
@@ -1248,7 +1211,7 @@ struct ConfigRegressionTests {
         expect(r.errors.count == 3)
         // Bad entries are skipped, the rest still resolve.
         expect(!r.bindings.contains { $0.0 == .snapLeft || $0.0 == .snapTop })
-        expect(r.bindings.count == Action.allCases.count - 3)            // and send-all-to-10 has no default
+        expect(r.bindings.count == Action.allCases.count - 24)           // and 22 actions have no default
     }
 
     func testGesturesDecoding() throws {
@@ -1454,19 +1417,22 @@ struct HelpRegressionTests {
 
     func testDefaultSectionTitlesAndFamilies() {
         let s = HelpSheet.sections(bindings: defaults(), states: st, gestures: true)
-        expect(s.map(\.title) == ["Auto focus (mouse)", "Snap", "Two screens", "Workspaces (per screen)",
-                                  "Switch (raises only one window)", "Helpers"])
+        // The terminal has no default key (iTerm's own hotkey), so its section is gone.
+        expect(s.map(\.title) == ["How the keys work (thumb on ⌥)", "Auto focus (mouse)", "Snap", "Two screens",
+                                  "Resize and swap", "Workspaces (per screen)", "Switch (raises only one window)", "Helpers"])
         let ws = s.first { $0.title.hasPrefix("Workspaces") }!
         expect(ws.rows.contains(HelpSheet.Row(keys: "⌥ 1…9, 0", text: "Show workspace N on screen under mouse (0 = 10)")))
         expect(ws.rows.contains(HelpSheet.Row(keys: "⌥⇧ 1…9, 0", text: "Send focused window to workspace N")))
-        expect(ws.rows.contains(HelpSheet.Row(keys: "⌃⌥⇧ 1…9", text: "Send all windows on screen to workspace N")))
+        expect(ws.rows.contains(HelpSheet.Row(keys: "⌃⌥⇧ 1…9, 0", text: "Send all windows on screen to workspace N")))
         expect(ws.rows.contains { $0.keys == "4 fingers" } && ws.rows.contains { $0.keys == "3 fingers" })
-        expect(ws.rows.contains { $0.text == "Overview (also 3-finger swipe ↑)" && $0.keys == "⌃⌥ Space" })
+        expect(ws.rows.contains { $0.text == "Overview (also 3-finger swipe ↑)" && $0.keys == "⌥⌘ Space" })
         let snap = s.first { $0.title == "Snap" }!
         expect(snap.rows.last == HelpSheet.Row(keys: "⌃⌥⌘ 1…9", text: "Tile top N windows (0 = all)"))
-        expect(snap.rows.first == HelpSheet.Row(keys: "⌃⌥ ←", text: "Left ½ → ⅓ → ⅔ (repeat)"))
-        expect(snap.rows.count == 16)
-        expect(s.last?.rows.map(\.keys) == ["⌃⌥ /", "⌃⌥⇧ R", "⌃⌥⇧ G"])
+        expect(snap.rows.first == HelpSheet.Row(keys: "⌥ K", text: "Left ½ → ⅓ → ⅔ (repeat)"))
+        expect(snap.rows.count == 11)                                  // center and explicit thirds unbound
+        expect(s.last?.rows.map(\.keys) == ["⌥⇧ /", "⌃⌥⇧ R", "⌃⌥⇧ G"])
+        // One row for "bring back all" when only one of its keys is bound.
+        expect(ws.rows.filter { $0.text == "Bring back all hidden windows" }.map(\.keys) == ["⌥⇧ R"])
     }
 
     func testOnOffAndGestureFlag() {
@@ -1562,7 +1528,7 @@ struct ConfigValidationTests {
         var c = AppConfiguration()
         c.bindings["snap.left"] = "ctrl+alt+nonsense"
         c.bindings["snap.undo"] = "ctrl+alt+delete"                  // removed action
-        c.bindings["snap.center"] = "ctrl+alt+right"                 // same as snap.right
+        c.bindings["snap.center"] = "alt+;"                          // same as snap.right
         let p = c.validate()
         expect(p.contains { $0.hasPrefix("snap.left:") })
         expect(p.contains("unknown action \"snap.undo\""))

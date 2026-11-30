@@ -1,8 +1,8 @@
 import CoreGraphics
 import Foundation
 
-/// A window parked on a hidden workspace. Same fields Hammerspoon uses, so its saved state
-/// imports directly and its overview can read Monarch's state file unchanged.
+/// A window parked on a hidden workspace. The field names are the saved workspaces.json
+/// format: keep them, so existing files still load.
 public struct ParkedWindow: Codable, Sendable, Equatable {
     public var ws: Int
     /// UUID of the window's home display.
@@ -27,7 +27,27 @@ public struct ParkedWindow: Codable, Sendable, Equatable {
 
     public var isAsleep: Bool { asleep == true }
 
+    /// Workspace number of a hidden scratchpad window: below 1, so no switch restores it.
+    public static let scratchpadWorkspace = 0
+    public var isScratchpad: Bool { ws == Self.scratchpadWorkspace }
+
     public var relativeFrame: CGRect { CGRect(x: x, y: y, width: w, height: h) }
+}
+
+/// Where a window was when it was minimized (see `WorkspaceState.minimizedFrom`).
+public struct MinimizedFrom: Codable, Sendable, Equatable {
+    public var scr: String
+    public var ws: Int
+    public init(scr: String, ws: Int) { self.scr = scr; self.ws = ws }
+}
+
+/// A window in macOS full screen (its own Space): still owned by the workspace it was on when it
+/// went full screen. Switching to that workspace shows its Space; it never gets parked.
+public struct FullScreenWindow: Codable, Sendable, Equatable {
+    public var ws: Int
+    /// UUID of the display it is full screen on.
+    public var scr: String
+    public init(ws: Int, scr: String) { self.ws = ws; self.scr = scr }
 }
 
 /// All workspace state: the active workspace per display, and every parked window.
@@ -37,14 +57,56 @@ public struct WorkspaceState: Codable, Sendable, Equatable {
 
     /// Display UUID -> active workspace (1–10). Missing means 1.
     public var active: [String: Int] = [:]
-    /// Window ID (as a string, like Hammerspoon) -> parked window.
+    /// Window ID (as a string) -> parked window.
     public var hidden: [String: ParkedWindow] = [:]
     /// The boot session the window ids belong to (kern.bootsessionuuid). Window ids start
     /// again at every boot, so entries from an earlier boot could match unrelated new windows.
-    /// Nil in files from before (and Hammerspoon's).
+    /// Nil in files from before.
     public var boot: String?
+    /// Display UUID -> the workspace it showed before the current one (for back-and-forth).
+    /// Optional so workspaces.json files from before still decode.
+    public var previous: [String: Int]?
+    /// The window marked as the scratchpad window (ids are per boot, like `hidden`). Nil in older files.
+    public var scratchpad: UInt32?
+    /// Unplugged displays' workspaces by display UUID, for when they come back (same boot). Nil in older files.
+    public var snapshots: [String: DisplaySnapshot]?
+    /// Window ID (as a string) -> the display and workspace it was on when it was minimized
+    /// there while that workspace showed (a window minimized on a workspace that's then left
+    /// has an asleep entry in `hidden` instead). Nil in older files.
+    public var minimizedFrom: [String: MinimizedFrom]?
+    /// Window ID (as a string) -> the workspace that owns it while it's in macOS full screen.
+    /// Nil in older files.
+    public var fullScreen: [String: FullScreenWindow]?
 
     public init() {}
+
+    /// Longest workspace label (characters) that fits the menu bar and the HUD.
+    public static let maxNameLength = 12
+
+    /// Makes `n` the active workspace of a display, remembering the one it replaces.
+    /// The single place `active` changes on a switch, so every route (keys, swipes, overview,
+    /// a sleeping window waking) feeds back-and-forth.
+    public mutating func activate(_ n: Int, on uuid: String) {
+        let cur = activeWorkspace(uuid)
+        guard n != cur else { return }
+        previous = (previous ?? [:]).merging([uuid: cur]) { $1 }
+        active[uuid] = n
+    }
+
+    /// The workspace to go back to on a display: the one before the current one, if any.
+    public func previousWorkspace(_ uuid: String) -> Int? {
+        guard let p = previous?[uuid], (1...Self.count).contains(p), p != activeWorkspace(uuid) else { return nil }
+        return p
+    }
+
+    /// Forgets every display's workspace (all back on 1), and with it the history.
+    public mutating func resetActive() { active.removeAll(); previous = nil }
+
+    /// The workspace one step from the active one (+1 next, −1 previous), stopping at 1 and
+    /// at 10 like the four-finger swipe.
+    public func stepped(_ dir: Int, on uuid: String) -> Int {
+        max(1, min(Self.count, activeWorkspace(uuid) + dir))
+    }
 
     /// Makes the state this boot's. Entries saved during another boot are dropped (their ids
     /// mean other windows now); returns true if any were. A state with no boot recorded is
@@ -52,20 +114,70 @@ public struct WorkspaceState: Codable, Sendable, Equatable {
     @discardableResult
     public mutating func adopt(boot current: String) -> Bool {
         defer { boot = current }
+        if let b = boot, b != current { scratchpad = nil; snapshots = nil; minimizedFrom = nil; fullScreen = nil }
         guard let b = boot, b != current, !hidden.isEmpty else { return false }
         hidden.removeAll()
-        active.removeAll()
+        resetActive()
         return true
     }
 
     public func activeWorkspace(_ uuid: String) -> Int { active[uuid] ?? 1 }
     public func parked(_ id: UInt32) -> ParkedWindow? { hidden[String(id)] }
+
+    /// The display and workspace a minimized window belongs to: its asleep entry's, else
+    /// where it was minimized. Nil when neither is known.
+    public func minimizedOrigin(_ id: UInt32) -> MinimizedFrom? {
+        if let e = hidden[String(id)], e.isAsleep, !e.isScratchpad { return MinimizedFrom(scr: e.scr, ws: e.ws) }
+        return minimizedFrom?[String(id)]
+    }
+
+    /// Records where a window was minimized (kept if already known). Returns true if it changed.
+    @discardableResult
+    public mutating func noteMinimized(_ id: UInt32, scr: String, ws: Int) -> Bool {
+        guard minimizedFrom?[String(id)] == nil else { return false }
+        minimizedFrom = (minimizedFrom ?? [:]).merging([String(id): MinimizedFrom(scr: scr, ws: ws)]) { $1 }
+        return true
+    }
+
+    /// Forgets where a window was minimized (it's back, or closed). Returns true if it changed.
+    @discardableResult
+    public mutating func forgetMinimized(_ id: UInt32) -> Bool {
+        guard minimizedFrom?.removeValue(forKey: String(id)) != nil else { return false }
+        if minimizedFrom?.isEmpty == true { minimizedFrom = nil }
+        return true
+    }
     public func isParked(_ id: UInt32) -> Bool { hidden[String(id)] != nil }
+
+    /// The workspace owning a window that's in macOS full screen, if it is one.
+    public func fullScreenOwner(_ id: UInt32) -> FullScreenWindow? { fullScreen?[String(id)] }
+
+    /// A window went full screen on display `uuid`: it stays with workspace `ws` (kept if
+    /// already known). Returns true if it changed.
+    @discardableResult
+    public mutating func noteFullScreen(_ id: UInt32, scr: String, ws: Int) -> Bool {
+        guard fullScreen?[String(id)] == nil else { return false }
+        fullScreen = (fullScreen ?? [:]).merging([String(id): FullScreenWindow(ws: ws, scr: scr)]) { $1 }
+        return true
+    }
+
+    /// The window left full screen (or closed): returns the workspace that owned it.
+    @discardableResult
+    public mutating func forgetFullScreen(_ id: UInt32) -> FullScreenWindow? {
+        guard let e = fullScreen?.removeValue(forKey: String(id)) else { return nil }
+        if fullScreen?.isEmpty == true { fullScreen = nil }
+        return e
+    }
+
+    /// Full-screen windows owned by workspace `n` of a display.
+    public func fullScreenWindows(of n: Int, on uuid: String) -> [UInt32] {
+        (fullScreen ?? [:]).compactMap { k, e in e.scr == uuid && e.ws == n ? UInt32(k) : nil }.sorted()
+    }
 
     /// Workspaces that have windows on a display (always includes the active one).
     public func used(on uuid: String) -> Set<Int> {
         var s: Set<Int> = [activeWorkspace(uuid)]
-        for e in hidden.values where e.scr == uuid { s.insert(e.ws) }
+        for e in hidden.values where e.scr == uuid && !e.isScratchpad { s.insert(e.ws) }
+        for e in (fullScreen ?? [:]).values where e.scr == uuid { s.insert(e.ws) }
         return s
     }
 
@@ -84,29 +196,19 @@ public struct WorkspaceState: Codable, Sendable, Equatable {
     /// Workspace number of a window and whether it is showing.
     public func workspace(of id: UInt32, displayUUID: String) -> (number: Int, shown: Bool) {
         if let e = parked(id) { return (e.ws, false) }
+        if let e = fullScreenOwner(id) { return (e.ws, e.ws == activeWorkspace(e.scr)) }
         return (activeWorkspace(displayUUID), true)
     }
 
-    /// Imports Hammerspoon's "ws.state.v1" dictionary.
-    public init(hammerspoon plist: [String: Any]) {
-        for (k, v) in plist["active"] as? [String: Any] ?? [:] {
-            if let n = (v as? NSNumber)?.intValue { active[k] = n }
-        }
-        for (k, v) in plist["hidden"] as? [String: Any] ?? [:] {
-            guard UInt32(k) != nil, let e = v as? [String: Any],
-                  let ws = (e["ws"] as? NSNumber)?.intValue, let scr = e["scr"] as? String else { continue }
-            func d(_ key: String) -> Double? { (e[key] as? NSNumber)?.doubleValue }
-            hidden[k] = ParkedWindow(ws: ws, scr: scr, x: d("x") ?? 0, y: d("y") ?? 0,
-                                     w: d("w") ?? 800, h: d("h") ?? 600, z: (e["z"] as? NSNumber)?.intValue ?? 0,
-                                     px: d("px"), py: d("py"))
-        }
-    }
-
     /// Menu bar text: occupied workspaces per display, active in brackets, e.g. "[1] 3  │  [2]".
-    public func menuTitle(displayOrder uuids: [String]) -> String {
+    /// With `names`, only the active workspace shows its label, to keep the bar short:
+    /// "[1 web] 3  │  [2 code]".
+    public func menuTitle(displayOrder uuids: [String], names: [Int: String] = [:]) -> String {
         uuids.map { uuid in
             let act = activeWorkspace(uuid)
-            return used(on: uuid).sorted().map { $0 == act ? "[\($0)]" : "\($0)" }.joined(separator: " ")
+            return used(on: uuid).sorted().map {
+                $0 == act ? "[\($0)" + (names[$0].map { " " + $0 } ?? "") + "]" : "\($0)"
+            }.joined(separator: " ")
         }.joined(separator: "  │  ")
     }
 }
@@ -232,6 +334,28 @@ extension WorkspaceState {
         var out: [(id: UInt32, entry: ParkedWindow)] = []
         for (k, e) in hidden where !connected.contains(e.scr) { if let id = UInt32(k) { out.append((id, e)) } }
         for o in out { hidden.removeValue(forKey: String(o.id)) }
+        // Kept for when that display returns (this boot): its windows go back to their workspaces.
+        for uuid in Set(out.map(\.entry.scr)) {
+            let mine = out.filter { $0.entry.scr == uuid && !$0.entry.isAsleep }
+            var snap = DisplaySnapshot(active: activeWorkspace(uuid), previous: previous?[uuid])
+            for (id, e) in mine { snap.entries[String(id)] = e }
+            active.removeValue(forKey: uuid); previous?.removeValue(forKey: uuid)
+            if !snap.entries.isEmpty { snapshots = (snapshots ?? [:]).merging([uuid: snap]) { $1 } }
+        }
         return out.sorted { $0.id < $1.id }
+    }
+}
+
+/// Which window a workspace switch lands on: what was asked for; else whichever was used more
+/// recently, the top window brought back or one of the workspace's full-screen windows (then
+/// its Space is shown); else the top window, else a full-screen one.
+public enum WorkspaceArrival {
+    /// `restored`: bottom-most first, as restored (the last is the top window).
+    public static func window(asked: UInt32?, restored: [UInt32], fullScreen: [UInt32], mru: [UInt32]) -> UInt32? {
+        if let asked { return asked }
+        let top = restored.last
+        let candidates = Set(fullScreen).union(top.map { [$0] } ?? [])
+        if let recent = mru.first(where: { candidates.contains($0) }) { return recent }
+        return top ?? fullScreen.first
     }
 }

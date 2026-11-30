@@ -12,6 +12,8 @@ final class WorkspaceHUD {
     private let digits = HUDView()
     private let highlight = CALayer()
     private var hideWork: DispatchWorkItem?
+    /// Workspace names from config.jsonc, shown under the digits (the active one's, and the target's).
+    var names: [Int: String] = [:]
 
     func flash(on display: Display, state: WorkspaceState, from: Int?, target: Int?) {
         let panel = self.panel ?? make()
@@ -19,6 +21,7 @@ final class WorkspaceHUD {
         digits.active = act
         digits.used = state.used(on: display.uuid)
         digits.target = target
+        digits.label = names[target ?? act]
         digits.message = nil
         digits.needsDisplay = true
 
@@ -32,7 +35,8 @@ final class WorkspaceHUD {
         highlight.frame = cellRect(Motion.reduced ? act : (from ?? act))
         CATransaction.commit()
         panel.showOpaque()
-        Motion.announce(target.map { "Sent to workspace \($0)" } ?? "Workspace \(act)")
+        let spoken = { (n: Int) in "\(n)" + (self.names[n].map { ", \($0)" } ?? "") }
+        Motion.announce(target.map { "Sent to workspace \(spoken($0))" } ?? "Workspace \(spoken(act))")
         if let from, from != act, !Motion.reduced {
             CATransaction.begin()
             CATransaction.setAnimationDuration(0.24)
@@ -132,6 +136,7 @@ private final class HUDView: NSView {
     var used: Set<Int> = []
     var target: Int?
     var message: String?
+    var label: String?
 
     override var isFlipped: Bool { false }
 
@@ -156,6 +161,16 @@ private final class HUDView: NSView {
             ("\(i % 10)" as NSString).draw(in: NSRect(x: x, y: (h - 22) / 2, width: cell, height: 22), withAttributes: [
                 .font: NSFont.systemFont(ofSize: 17, weight: .bold),
                 .foregroundColor: NSColor(white: 1, alpha: alpha), .paragraphStyle: para])
+        }
+        // The name under the digit it belongs to (the target when sending, else the active one).
+        if let label, !label.isEmpty {
+            let n = target ?? active
+            let x = pad + CGFloat(n - 1) * cell + cell / 2
+            let w = min(bounds.width, CGFloat(label.count) * 7 + 12)
+            let rect = NSRect(x: min(max(x - w / 2, 2), bounds.width - w - 2), y: 4, width: w, height: 13)
+            (label as NSString).draw(in: rect, withAttributes: [
+                .font: NSFont.systemFont(ofSize: 10, weight: .medium),
+                .foregroundColor: NSColor(white: 1, alpha: 0.85), .paragraphStyle: para])
         }
     }
 }

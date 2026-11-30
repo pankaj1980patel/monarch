@@ -17,6 +17,8 @@ cask "monarch" do
   depends_on macos: ">= :sequoia"
 
   app "Monarch.app"
+  # `monarch <action>` in a terminal, Raycast, Alfred or Shortcuts (the app's own binary, run with a command).
+  binary "#{appdir}/Monarch.app/Contents/MacOS/Monarch", target: "monarch"
 
   uninstall quit:      "dev.monarch.Monarch",
             launchctl: "dev.monarch.Monarch.agent"

@@ -808,3 +808,153 @@ struct MotionConsensusTests {
         expect(o.locked == nil)
     }
 }
+
+// MARK: - Overview missed windows that were on no workspace card (2026-11-28)
+
+/// Minimized windows, windows of hidden apps, on another Space or off every screen showed on no
+/// card. The overview's bottom strip lists them; every one must be reachable.
+struct OthersStripTests {
+    let size = CGSize(width: 1280, height: 800)
+
+    func testNothingToShowKeepsTheGrid() {
+        expect(OverviewModel.othersLayout(count: 0, size: size) == nil)
+    }
+
+    func testOneRowThenTwoInsideTheScreen() {
+        let one = OverviewModel.othersLayout(count: 2, size: size)!
+        let two = OverviewModel.othersLayout(count: 6, size: size)!
+        expect(one.tiles.count == 2 && one.more == nil && one.pages == 1)
+        expect(two.tiles.count == 6 && two.strip.height > one.strip.height && two.reserve > one.reserve)
+        for l in [one, two] {
+            expect(l.strip.minX >= 44 && l.strip.maxX <= size.width - 44 + 0.5 && l.strip.maxY <= size.height - 44 + 0.5)
+            expect(l.tiles.allSatisfy { l.strip.contains($0) })
+        }
+    }
+
+    func testEveryWindowReachableByPaging() {
+        let count = 23
+        let l0 = OverviewModel.othersLayout(count: count, size: size)!
+        expect(l0.more != nil && l0.pages > 1)
+        var seen = Set<Int>()
+        for p in 0..<l0.pages {
+            let l = OverviewModel.othersLayout(count: count, size: size, page: p)!
+            expect(l.more.map { m in !l.tiles.contains { $0.intersects(m) } } ?? false)
+            seen.formUnion(l.first..<(l.first + l.tiles.count))
+        }
+        expect(seen == Set(0..<count))
+        // Past the last page it wraps around to the first.
+        expect(OverviewModel.othersLayout(count: count, size: size, page: l0.pages)!.first == 0)
+    }
+}
+
+// MARK: - Minimized windows remember their workspace (2026-11-28)
+
+struct MinimizedOriginTests {
+    func decode(_ json: String) -> AppConfiguration { try! JSONDecoder().decode(AppConfiguration.self, from: Data(json.utf8)) }
+
+    func testSettingDefaultsToCurrent() {
+        expect(AppConfiguration().minimizedOpen == .current)
+        expect(decode("{}").minimizedOpen == .current)
+        expect(decode(#"{"minimizedOpen": "origin"}"#).minimizedOpen == .origin)
+        expect(decode(#"{"minimizedOpen": "elsewhere"}"#).minimizedOpen == .current)   // unknown: default, file still loads
+    }
+
+    func testRecordedOnceForgottenWhenBack() {
+        var s = WorkspaceState()
+        expect(s.minimizedOrigin(7) == nil)
+        expect(s.noteMinimized(7, scr: "A", ws: 3))
+        expect(!s.noteMinimized(7, scr: "A", ws: 5))                         // the first record stays
+        expect(s.minimizedOrigin(7) == MinimizedFrom(scr: "A", ws: 3))
+        expect(s.forgetMinimized(7) && s.minimizedFrom == nil && !s.forgetMinimized(7))
+    }
+
+    func testAsleepEntryWins() {
+        var s = WorkspaceState()
+        s.noteMinimized(7, scr: "A", ws: 3)
+        s.hidden["7"] = ParkedWindow(ws: 4, scr: "B", x: 0, y: 0, w: 10, h: 10, z: 1, asleep: true)
+        expect(s.minimizedOrigin(7) == MinimizedFrom(scr: "B", ws: 4))
+    }
+
+    func testSurvivesSaveDroppedOnNewBoot() {
+        var s = WorkspaceState()
+        s.adopt(boot: "boot-1")
+        s.noteMinimized(7, scr: "A", ws: 3)
+        var back = try! JSONDecoder().decode(WorkspaceState.self, from: try! JSONEncoder().encode(s))
+        expect(back.minimizedOrigin(7) == MinimizedFrom(scr: "A", ws: 3))
+        back.adopt(boot: "boot-1")
+        expect(back.minimizedFrom != nil)
+        back.adopt(boot: "boot-2")
+        expect(back.minimizedFrom == nil)
+    }
+}
+
+// MARK: - ⌘Tab lists minimized windows last (2026-11-28)
+
+struct SwitcherMinimizedTests {
+    func testLastMostRecentFirst() {
+        let out = SwitcherLogic.appendingMinimized([1, 2, 3], minimized: [9, 8, 7], mru: [3, 8, 1, 9])
+        expect(out == [1, 2, 3, 8, 9, 7])               // 8 and 9 by recent use, then 7 (never used)
+    }
+
+    func testRoomEvenWhenTheListIsFull() {
+        let full = (1...UInt32(SwitcherLogic.maxItems)).map { $0 }
+        let mins = (101...110).map { UInt32($0) }
+        let out = SwitcherLogic.appendingMinimized(full, minimized: mins, mru: [])
+        expect(out.count == SwitcherLogic.maxItems)
+        expect(Array(out.suffix(SwitcherLogic.maxMinimized)) == Array(mins.prefix(SwitcherLogic.maxMinimized)))
+        expect(Array(out.prefix(SwitcherLogic.maxItems - SwitcherLogic.maxMinimized)) == Array(full.prefix(SwitcherLogic.maxItems - SwitcherLogic.maxMinimized)))
+    }
+
+    func testNoMinimizedChangesNothing() {
+        expect(SwitcherLogic.appendingMinimized([4, 5], minimized: [], mru: [5]) == [4, 5])
+        expect(SwitcherLogic.appendingMinimized([4, 5], minimized: [5], mru: []) == [4, 5])   // never twice
+    }
+}
+
+// MARK: - Overview × buttons (2026-11-29)
+
+struct OverviewCloseButtonTests {
+    let layout = OverviewModel.layout(cardCount: 3, size: CGSize(width: 1280, height: 800))
+
+    func testRowButtonInsideItsRowOnly() {
+        let card = layout.cardFrames[1]
+        for r in 0..<max(1, layout.maxRows) {
+            let b = OverviewModel.closeButton(row: r, card: card, layout: layout)
+            let row = CGRect(x: card.minX + 10, y: card.minY + layout.rowsTop + CGFloat(r) * layout.rowHeight,
+                             width: card.width - 20, height: layout.rowHeight - 4)
+            expect(row.contains(b))
+        }
+    }
+
+    func testTileButtonInsideTheTile() {
+        let l = OverviewModel.othersLayout(count: 3, size: CGSize(width: 1280, height: 800))!
+        expect(l.tiles.allSatisfy { $0.contains(OverviewModel.closeButton(tile: $0)) })
+    }
+}
+
+// MARK: - VS Code windows read as their folder (2026-11-29)
+
+struct WindowLabelTests {
+    let code = "com.microsoft.VSCode"
+
+    func testFolderInsteadOfAppName() {
+        expect(WindowLabel.label(appName: "Code", bundleID: code, title: "auth.middleware.js — zujonow-api-server")
+               == ("zujonow-api-server", "auth.middleware.js"))
+        expect(WindowLabel.label(appName: "Code", bundleID: code, title: "a — b — monarch") == ("monarch", "a — b"))
+    }
+
+    func testTrailingAppNameIsNotTheFolder() {
+        expect(WindowLabel.label(appName: "Code", bundleID: code, title: "main.swift — monarch — Visual Studio Code")
+               == ("monarch", "main.swift"))
+    }
+
+    func testNoFolderKeepsAppName() {
+        expect(WindowLabel.label(appName: "Code", bundleID: code, title: "Welcome") == ("Code", "Welcome"))
+        expect(WindowLabel.label(appName: "Code", bundleID: code, title: "Welcome — Visual Studio Code") == ("Code", "Welcome — Visual Studio Code"))
+    }
+
+    func testOtherAppsUnchanged() {
+        expect(WindowLabel.label(appName: "Google Chrome", bundleID: "com.google.Chrome", title: "a — b") == ("Google Chrome", "a — b"))
+        expect(WindowLabel.label(appName: "Code", bundleID: nil, title: "a — b") == ("Code", "a — b"))
+    }
+}

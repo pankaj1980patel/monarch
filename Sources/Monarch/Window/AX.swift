@@ -1,7 +1,7 @@
 import ApplicationServices
 import CoreGraphics
 
-/// Private but long-stable call (used by Hammerspoon, AltTab, Rectangle, AeroSpace) that maps an
+/// Private but long-stable call (used by AltTab, Rectangle, AeroSpace) that maps an
 /// AX window element to its WindowServer ID. One lookup per window, then cached.
 @_silgen_name("_AXUIElementGetWindow")
 private func _AXUIElementGetWindow(_ element: AXUIElement, _ id: UnsafeMutablePointer<CGWindowID>) -> AXError
@@ -136,7 +136,25 @@ enum AX {
     }
 
     /// Only real document windows (not sheets, popovers, palettes or tooltips).
+    ///
+    /// Some Qt apps (OBS) report their main window as a dialog. A real dialog (an alert, a
+    /// confirmation) can't be minimized, so a "dialog" with a working minimize button counts as
+    /// a window.
     static func isStandardWindow(_ el: AXUIElement) -> Bool {
-        string(el, kAXRoleAttribute) == kAXWindowRole && string(el, kAXSubroleAttribute) == kAXStandardWindowSubrole
+        guard string(el, kAXRoleAttribute) == kAXWindowRole else { return false }
+        switch string(el, kAXSubroleAttribute) {
+        case kAXStandardWindowSubrole: return true
+        case kAXDialogSubrole: return canMinimize(el)
+        default: return false
+        }
+    }
+
+    private static func canMinimize(_ el: AXUIElement) -> Bool {
+        var button: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, kAXMinimizeButtonAttribute as CFString, &button) == .success,
+              let b = button, CFGetTypeID(b) == AXUIElementGetTypeID() else { return false }
+        var enabled: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(b as! AXUIElement, kAXEnabledAttribute as CFString, &enabled) == .success else { return false }
+        return (enabled as? Bool) == true
     }
 }
