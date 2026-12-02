@@ -949,8 +949,10 @@ struct WindowLabelTests {
     }
 
     func testNoFolderKeepsAppName() {
-        expect(WindowLabel.label(appName: "Code", bundleID: code, title: "Welcome") == ("Code", "Welcome"))
-        expect(WindowLabel.label(appName: "Code", bundleID: code, title: "Welcome — Visual Studio Code") == ("Code", "Welcome — Visual Studio Code"))
+        // One part: the folder alone (no file open), shown in bold instead of "Code".
+        expect(WindowLabel.label(appName: "Code", bundleID: code, title: "vsdk-playground") == ("vsdk-playground", ""))
+        expect(WindowLabel.label(appName: "Code", bundleID: code, title: "Welcome — Visual Studio Code") == ("Welcome", ""))
+        expect(WindowLabel.label(appName: "Code", bundleID: code, title: "") == ("Code", ""))
     }
 
     func testOtherAppsUnchanged() {

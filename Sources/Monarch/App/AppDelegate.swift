@@ -30,6 +30,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
     private lazy var settingsWindow = SettingsWindow(host: self)
     private lazy var shortcutsWindow = ShortcutsWindow(host: self)
     private var config = AppConfiguration()
+    /// True while an action from the `monarch` command runs (the log then says so, not "key").
+    private var runningCommand = false
+    /// The pending re-read of window frames after displays change.
+    private var frameRefresh: DispatchWorkItem?
     private var configErrors: [String] = []
     /// False while running on defaults because config.jsonc couldn't be used: nothing may be
     /// saved over the user's file until a reload succeeds.
@@ -65,7 +69,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
                 if overview.isOpen { overview.close() }          // one overlay at a time
                 switcher.perform(action, eventTime: time)
             }
-            else if action.isWorkspaceAction || action.isScratchpadAction { workspaces.perform(action, eventTime: time) }
+            else if action.isWorkspaceAction || action.isScratchpadAction {
+                workspaces.perform(action, eventTime: time, via: runningCommand ? "monarch command" : "key")
+            }
             else if action == .toggleOverview { overview.toggle(eventTime: time) }
             else if action.isFocusAction || action.isSwapAction { autoFocus.perform(action, eventTime: time) }
             else if action == .showHelp { showHelp() }
@@ -85,6 +91,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
             dragSnap.displaysChanged()
             overview.displaysChanged()
             updateStatusTitle()
+            // macOS moves windows between screens itself here, some while their app is too busy
+            // to answer: read every frame again once things settle (after the 2 s display handling).
+            frameRefresh?.cancel()
+            let item = DispatchWorkItem { [unowned self] in engine.refreshFrames(reason: "displays changed") }
+            frameRefresh = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: item)
         }
         gestures.onNotice = { [unowned self] text in toast.show(text, seconds: 1.4) }
         autoFocus.parkedDisplay = { [unowned self] id in workspaces.homeDisplayID(of: id) }
@@ -169,6 +181,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
             if a.isWorkspaceAction || a.isScratchpadAction, !workspaces.isActive {
                 return CommandProtocol.fail("workspaces aren't running")
             }
+            runningCommand = true
+            defer { runningCommand = false }
             h(a, PerformanceMonitor.now())
             return CommandProtocol.ok()
         }

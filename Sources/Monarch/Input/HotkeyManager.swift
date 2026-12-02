@@ -29,11 +29,15 @@ final class HotkeyManager {
     /// Extra grid keys that registered, and those another app holds.
     private(set) var extraRegistrations: [(action: Action, shortcut: Shortcut, ok: Bool)] = []
     private var eventHandler: EventHandlerRef?
+    /// Key code of each registered id, and the ids whose key is down (pressed, not released).
+    private var keyCodes: [UInt32: UInt32] = [:]
+    private var down = Set<UInt32>()
     private static let signature: OSType = 0x4D4E_5243   // 'MNRC'
 
     func install() {
         guard eventHandler == nil else { return }
-        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        var specs = [EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
+                     EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))]
         InstallEventHandler(GetEventDispatcherTarget(), { _, event, userData in
             guard let event, let userData else { return OSStatus(eventNotHandledErr) }
             var hk = EventHotKeyID()
@@ -41,10 +45,11 @@ final class HotkeyManager {
                                         nil, MemoryLayout<EventHotKeyID>.size, nil, &hk)
             guard err == noErr, hk.signature == HotkeyManager.signature else { return OSStatus(eventNotHandledErr) }
             let time = GetEventTime(event)
+            let released = GetEventKind(event) == UInt32(kEventHotKeyReleased)
             let mgr = Unmanaged<HotkeyManager>.fromOpaque(userData).takeUnretainedValue()
-            MainActor.assumeIsolated { mgr.fire(hk.id, time) }
+            MainActor.assumeIsolated { if released { mgr.down.remove(hk.id) } else { mgr.fire(hk.id, time) } }
             return noErr
-        }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &eventHandler)
+        }, specs.count, &specs, Unmanaged.passUnretained(self).toOpaque(), &eventHandler)
     }
 
     func register(_ bindings: [(Action, Shortcut)]) {
@@ -56,7 +61,7 @@ final class HotkeyManager {
                                              EventHotKeyID(signature: Self.signature, id: id),
                                              GetEventDispatcherTarget(), 0, &ref)
             let ok = status == noErr && ref != nil
-            if ok, let ref { refs.append(ref); actions[id] = action }
+            if ok, let ref { refs.append(ref); actions[id] = action; keyCodes[id] = shortcut.keyCode }
             registrations[action] = Registration(shortcut: shortcut, ok: ok)
         }
     }
@@ -66,6 +71,8 @@ final class HotkeyManager {
         refs.removeAll()
         actions.removeAll()
         registrations.removeAll()
+        keyCodes.removeAll()
+        down.removeAll()
         unregisterApps()
         unregisterExtras()
     }
@@ -86,7 +93,7 @@ final class HotkeyManager {
             let ok = RegisterEventHotKey(shortcut.keyCode, shortcut.modifiers,
                                          EventHotKeyID(signature: Self.signature, id: id),
                                          GetEventDispatcherTarget(), 0, &ref) == noErr && ref != nil
-            if ok, let ref { extraRefs.append(ref); actions[id] = action }
+            if ok, let ref { extraRefs.append(ref); actions[id] = action; keyCodes[id] = shortcut.keyCode }
             extraRegistrations.append((action, shortcut, ok))
         }
     }
@@ -143,6 +150,11 @@ final class HotkeyManager {
         if let temp = tempHandlers[id] { temp(); return }
         if let app = apps[id] { appHandler?(app); return }
         guard let action = actions[id] else { return }
+        // A second "pressed" without a release in between is the key repeating. Checked against
+        // the key's real state too, so a release that never arrived can't swallow the next press.
+        let repeating = down.contains(id) && keyCodes[id].map { CGEventSource.keyState(.combinedSessionState, key: CGKeyCode($0)) } == true
+        down.insert(id)
+        if repeating && !action.repeatsWhenHeld { return }
         handler?(action, time)
     }
 }

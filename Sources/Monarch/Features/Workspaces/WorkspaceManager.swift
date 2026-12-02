@@ -170,7 +170,7 @@ final class WorkspaceManager {
                                               operationSince: max(self.lastSwitch, self.lastOpEnd) > since || self.opsInFlight > 0)
             if ok {
                 Log.info(.workspaces, "\(self.who(id)) on a hidden workspace got focus: showing it")
-                self.reveal(id)
+                self.reveal(id, via: "it got focus")
             } else if self.engine.confirmedFocusedID != id {
                 Log.info(.workspaces, "\(self.who(id)) got focus in passing (its app was brought forward): staying")
             }
@@ -188,7 +188,7 @@ final class WorkspaceManager {
         case let .showWorkspace(n):
             guard let d = display(e.scr) else { state.hidden.removeValue(forKey: String(id)); save(); return }
             Log.info(.workspaces, "\(who(id)) woke up (unminimized or app shown): showing its workspace \(n)")
-            switchTo(n, on: d, focusID: id, eventTime: PerformanceMonitor.now())
+            switchTo(n, on: d, focusID: id, eventTime: PerformanceMonitor.now(), via: "\(who(id)) woke up")
         }
     }
 
@@ -380,21 +380,23 @@ final class WorkspaceManager {
 
     // MARK: Commands
 
-    func perform(_ action: Action, eventTime: Double) {
+    /// `via`: what ran it, for the log ("key" or "monarch command"), with the action's name.
+    func perform(_ action: Action, eventTime: Double, via: String = "key") {
+        let via = via + " " + action.rawValue
         // Not running: a park now would stay parked (bringing windows back only runs while active).
         guard isActive else { return }
         // Just started: wait until every app's windows are known (a switch now would leave the
         // windows of apps not found yet on screen, on the new workspace).
         if engine.settlingFor > 0 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + engine.settlingFor) { [weak self] in self?.perform(action, eventTime: eventTime) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + engine.settlingFor) { [weak self] in self?.perform(action, eventTime: eventTime, via: via) }
             return
         }
-        if let n = action.switchWorkspace, let d = mouseDisplay() { switchTo(n, on: d, eventTime: eventTime) }
-        else if let n = action.moveWorkspace { moveFocused(to: n, follow: followOnSend, eventTime: eventTime) }
-        else if let n = action.moveFollowWorkspace { moveFocused(to: n, follow: true, eventTime: eventTime) }
-        else if action == .workspaceBackAndForth, let d = mouseDisplay() { backAndForth(on: d, eventTime: eventTime) }
-        else if action == .workspaceNext { step(1, eventTime: eventTime) }
-        else if action == .workspacePrevious { step(-1, eventTime: eventTime) }
+        if let n = action.switchWorkspace, let d = mouseDisplay() { switchTo(n, on: d, eventTime: eventTime, via: via) }
+        else if let n = action.moveWorkspace { moveFocused(to: n, follow: followOnSend, eventTime: eventTime, via: via) }
+        else if let n = action.moveFollowWorkspace { moveFocused(to: n, follow: true, eventTime: eventTime, via: via) }
+        else if action == .workspaceBackAndForth, let d = mouseDisplay() { backAndForth(on: d, eventTime: eventTime, via: via) }
+        else if action == .workspaceNext { step(1, eventTime: eventTime, via: via) }
+        else if action == .workspacePrevious { step(-1, eventTime: eventTime, via: via) }
         else if let n = action.sendAllWorkspace, let d = mouseDisplay() { sendAll(to: n, from: d, eventTime: eventTime) }
         else if let n = action.gatherAppWorkspace { gatherApp(to: n, eventTime: eventTime) }
         else if action == .scratchpadToggle { scratchpadToggle(eventTime: eventTime) }
@@ -404,7 +406,8 @@ final class WorkspaceManager {
 
     /// Switches `display` to workspace `n`: parks what is showing there, brings back what was
     /// parked on `n`, focuses its top window (or `focusID`).
-    func switchTo(_ n: Int, on display: Display, focusID: CGWindowID? = nil, eventTime: Double) {
+    /// `via`: what asked for it (key, swipe, overview, a window that got focus, …), for the log.
+    func switchTo(_ n: Int, on display: Display, focusID: CGWindowID? = nil, eventTime: Double, via: String = "?") {
         let uuid = display.uuid
         let cur = state.activeWorkspace(uuid)
         guard n != cur else {
@@ -453,7 +456,7 @@ final class WorkspaceManager {
         let top = WorkspaceArrival.window(asked: focusID, restored: restores.map(\.0),
                                           fullScreen: state.fullScreenWindows(of: n, on: uuid), mru: recentWindows?() ?? [])
         let seq = ops.begin(displays: [uuid], windows: parks + restores.map(\.0))
-        Log.info(.workspaces, "#\(seq) switch \(cur) → \(n) on \(display.name): park \(parks.count), restore \(restores.count)")
+        Log.info(.workspaces, "#\(seq) switch \(cur) → \(n) on \(display.name) (\(via)): park \(parks.count), restore \(restores.count)")
 
         run(seq: seq, parks: parks, home: display, restores: restores, focusOn: top, focusSince: eventTime, previous: previous) { [weak self] in
             guard let self else { return }
@@ -473,24 +476,24 @@ final class WorkspaceManager {
     }
 
     /// Four-finger swipe: next (+1) / previous (−1) workspace on the screen under the mouse.
-    func step(_ dir: Int, eventTime: Double) {
+    func step(_ dir: Int, eventTime: Double, via: String = "swipe") {
         if engine.settlingFor > 0 {                          // just started: see `perform`
-            DispatchQueue.main.asyncAfter(deadline: .now() + engine.settlingFor) { [weak self] in self?.step(dir, eventTime: eventTime) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + engine.settlingFor) { [weak self] in self?.step(dir, eventTime: eventTime, via: via) }
             return
         }
         guard let d = mouseDisplay() else { return }
-        switchTo(state.stepped(dir, on: d.uuid), on: d, eventTime: eventTime)
+        switchTo(state.stepped(dir, on: d.uuid), on: d, eventTime: eventTime, via: via)
     }
 
     /// ⌥ Tab: back to the workspace `display` showed before this one. With none (nothing
     /// switched yet, or it was reset) it only flashes the HUD, like picking the current one.
-    func backAndForth(on display: Display, eventTime: Double) {
-        switchTo(state.previousWorkspace(display.uuid) ?? state.activeWorkspace(display.uuid), on: display, eventTime: eventTime)
+    func backAndForth(on display: Display, eventTime: Double, via: String = "?") {
+        switchTo(state.previousWorkspace(display.uuid) ?? state.activeWorkspace(display.uuid), on: display, eventTime: eventTime, via: via)
     }
 
     /// ⌥⇧ N: sends the focused window to workspace `n` of its display. `follow`: then shows
     /// `n` there with the window focused.
-    func moveFocused(to n: Int, follow: Bool = false, eventTime: Double) {
+    func moveFocused(to n: Int, follow: Bool = false, eventTime: Double, via: String = "?") {
         // Where it really is (Monarch's own copy can still hold a parked position): where a
         // restore in flight takes it, else the window server's frame.
         guard let id = engine.focusedID, !state.isParked(id), !isIgnored(id), let w = engine.windows[id] else { return }
@@ -504,7 +507,7 @@ final class WorkspaceManager {
             // Recorded as parked on `n` but not moved: the switch leaves it out of what it
             // parks (parked windows aren't "leaving"), restores it in place as the top window
             // of `n` and focuses it.
-            switchTo(n, on: d, focusID: id, eventTime: eventTime)
+            switchTo(n, on: d, focusID: id, eventTime: eventTime, via: via + ", following the window")
             return
         }
         let seq = ops.begin(displays: [d.uuid], windows: [id])
@@ -752,7 +755,7 @@ final class WorkspaceManager {
         guard let w = engine.windows[id] else { return }
         guard w.isMinimized, isActive else {
             if isAsleep(w) { wakeUp(id) }
-            reveal(id, eventTime: eventTime)
+            reveal(id, eventTime: eventTime, via: "picked in the overview's strip")
             return
         }
         let origin = state.minimizedOrigin(id)
@@ -766,7 +769,7 @@ final class WorkspaceManager {
                 state.hidden[String(id)] = ParkedWindow(ws: o.ws, scr: d.uuid, x: f.minX, y: f.minY,
                                                         w: f.width, h: f.height, z: 1, asleep: true)
             }
-            reveal(id, eventTime: eventTime)
+            reveal(id, eventTime: eventTime, via: "picked in the overview's strip")
         case .current:
             guard let here = mouseDisplay() else { reveal(id, eventTime: eventTime); return }
             wakeUp(id)
@@ -808,7 +811,9 @@ final class WorkspaceManager {
         "workspace \(n)" + (names[n].map { " " + $0 } ?? "")
     }
 
-    func reveal(_ id: CGWindowID, eventTime: Double = PerformanceMonitor.now()) {
+    /// `via`: what picked it, for the log.
+    func reveal(_ id: CGWindowID, eventTime: Double = PerformanceMonitor.now(), via: String = "?") {
+        let via = via + ": " + who(id)
         // The hidden scratchpad window (picked in the switcher, Dock click): brought here, not "its workspace".
         if let e = state.parked(id), e.isScratchpad {
             if let d = mouseDisplay() { bringScratchpad(id, on: d, eventTime: eventTime) }
@@ -817,7 +822,7 @@ final class WorkspaceManager {
         // In full screen, owned by a workspace that isn't showing: show that workspace (and the
         // window's Space).
         if let fs = state.fullScreenOwner(id), fs.ws != state.activeWorkspace(fs.scr), let d = display(fs.scr) {
-            switchTo(fs.ws, on: d, focusID: id, eventTime: eventTime)
+            switchTo(fs.ws, on: d, focusID: id, eventTime: eventTime, via: via + " (full screen)")
             return
         }
         guard let e = state.parked(id) else {
@@ -829,7 +834,7 @@ final class WorkspaceManager {
         if e.isAsleep {
             wakeUp(id)
             if let d = display(e.scr), e.ws != state.activeWorkspace(e.scr) {
-                switchTo(e.ws, on: d, focusID: id, eventTime: eventTime)
+                switchTo(e.ws, on: d, focusID: id, eventTime: eventTime, via: via)
             } else {
                 state.hidden.removeValue(forKey: String(id))
                 save()
@@ -857,7 +862,7 @@ final class WorkspaceManager {
                 self?.focus?(id, "12 workspace: reveal → focused", eventTime)
             }
         } else if let d = display(e.scr) {
-            switchTo(e.ws, on: d, focusID: id, eventTime: eventTime)
+            switchTo(e.ws, on: d, focusID: id, eventTime: eventTime, via: via)
         } else if let d = displays.displays.first {            // its display is gone: bring it here
             state.hidden.removeValue(forKey: String(id))
             let seq = ops.begin(displays: [d.uuid], windows: [id])

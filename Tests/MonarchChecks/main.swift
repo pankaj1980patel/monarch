@@ -892,6 +892,7 @@ run("JSONCEditTests.testCommentedDefaultIsSwitchedOn") { try JSONCEditTests().te
 run("JSONCEditTests.testBindingsEditedOneLineAtATime") { try JSONCEditTests().testBindingsEditedOneLineAtATime() }
 run("JSONCEditTests.testMissingKeyGoesAtTheEnd") { try JSONCEditTests().testMissingKeyGoesAtTheEnd() }
 run("JSONCEditTests.testWholeTemplateEditsInPlace") { try JSONCEditTests().testWholeTemplateEditsInPlace() }
+run("KeyRepeatTests.testWhichActionsRepeat") { KeyRepeatTests().testWhichActionsRepeat() }
 run("ConfigTemplateTests.testErrorsNameTheLine") { ConfigTemplateTests().testErrorsNameTheLine() }
 run("ConfigTemplateTests.testTemplateDocumentsEverythingAndRoundTrips") { try ConfigTemplateTests().testTemplateDocumentsEverythingAndRoundTrips() }
 run("ConfigTemplateTests.testCommentedDefaultsFollowTheKeyGrid") { try ConfigTemplateTests().testCommentedDefaultsFollowTheKeyGrid() }

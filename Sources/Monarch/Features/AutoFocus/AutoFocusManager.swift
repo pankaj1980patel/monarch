@@ -146,13 +146,17 @@ final class AutoFocusManager {
         // That screen shows a full-screen Space: its window is what's there. A desktop window
         // would make macOS leave the full-screen Space.
         if let full = engine.fullScreenShowing(on: display) {
-            if full != engine.focusedID { focus(full, metric: "6 focus: screen crossed → window focused", since: start) }
+            if full != engine.focusedID {
+                Log.info(.focus, "screen crossed to \(display.name): focusing \(who(full)) (full screen)")
+                focus(full, metric: "6 focus: screen crossed → window focused", since: start)
+            }
             return
         }
         guard let target = FocusLogic.windowForScreen(
             display, displays: displays.displays, focused: engine.focusedID,
             windows: candidates(), history: history, zOrder: { Self.zOrder() }) else { return }
         perf.stats.record("5 focus: decide on screen crossing", ms: (PerformanceMonitor.now() - start) * 1000)
+        Log.info(.focus, "screen crossed to \(display.name): focusing \(who(target))")
         focus(target, metric: "6 focus: screen crossed → window focused", since: start)
     }
 
@@ -270,6 +274,11 @@ final class AutoFocusManager {
         engine.noteFocusing(id, for: 0.4)
         WindowFocuser.focus(id, of: app, perf: perf, metric: metric, since: start,
                             otherSpace: engine.needsSpaceSwitch(to: id, displays: displays.displays))
+    }
+
+    /// "1234 (WhatsApp)" for logs: window id and app name, never the title.
+    private func who(_ id: CGWindowID) -> String {
+        "\(id) (\(engine.windows[id].flatMap { engine.apps[$0.pid]?.name } ?? "?"))"
     }
 
     private func candidates() -> [UInt32: FocusCandidate] {

@@ -212,7 +212,7 @@ final class SwitcherController {
         if engine.windows[id]?.isMinimized == true { workspaceManager.bringBack(id, eventTime: start); return }
         // Parked (or stranded off screen with no workspace): bring it back first.
         if workspaceManager.state.isParked(id) || workspaceManager.isStranded(id) || workspaceManager.isFullScreenElsewhere(id) {
-            workspaceManager.reveal(id, eventTime: start); return
+            workspaceManager.reveal(id, eventTime: start, via: "picked in ⌘Tab"); return
         }
         guard let w = engine.windows[id], let app = engine.apps[w.pid] else { return }
         WindowFocuser.focus(id, of: app, perf: perf, metric: "11 ⌘Tab: key → window focused", since: start,

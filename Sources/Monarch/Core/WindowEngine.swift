@@ -273,6 +273,22 @@ final class WindowEngine {
         resetState()
     }
 
+    /// Re-reads every window's frame (see `TrackedApp.refreshFrames`) and logs how many were
+    /// out of date. Frames that change meanwhile for other reasons (Monarch's own moves) count too.
+    func refreshFrames(reason: String) {
+        let before = windows.mapValues(\.frame)
+        for (pid, app) in apps where pid != ownPID { app.refreshFrames() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self else { return }
+            let changed = before.filter { id, f in self.windows[id].map { $0.frame != f } ?? false }
+            let names = changed.keys.prefix(6).map { id in
+                "\(id) (\(self.windows[id].flatMap { self.apps[$0.pid]?.name } ?? "?"))"
+            }
+            Log.info(.displays, "window positions re-read (\(reason)): \(changed.count) changed" +
+                     (names.isEmpty ? "" : ": " + names.joined(separator: ", ")))
+        }
+    }
+
     /// Drops windows the window server no longer has (a "closed" notification that never
     /// came, e.g. the subscription failed), so ⌘Tab and the overview don't list ghosts.
     func pruneDeadWindows() {

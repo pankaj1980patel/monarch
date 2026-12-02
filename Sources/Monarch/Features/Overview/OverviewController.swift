@@ -432,7 +432,7 @@ final class OverviewController {
                 let keyed = screens.first { $0.panel.owns(e.window) }?.display
                 if let d = keyed ?? displays.displays.first(where: { $0.frame.contains(mouse) }) {
                     close()
-                    workspaces.switchTo(n, on: d, eventTime: PerformanceMonitor.now())
+                    workspaces.switchTo(n, on: d, eventTime: PerformanceMonitor.now(), via: "overview, key \(n)")
                 }
             }
             return true
@@ -491,7 +491,7 @@ final class OverviewController {
             case let .send(n): placeFromStrip(id, on: s.display, workspace: n)
             case let .show(n):
                 close()
-                workspaces.switchTo(n, on: s.display, eventTime: PerformanceMonitor.now())
+                workspaces.switchTo(n, on: s.display, eventTime: PerformanceMonitor.now(), via: "overview, key \(n)")
             }
         }
     }
@@ -647,7 +647,7 @@ final class OverviewController {
 
     private func goWindow(_ id: CGWindowID) {
         close()
-        workspaces.reveal(id)              // switches workspace if parked, then focuses only that window
+        workspaces.reveal(id, via: "picked in the overview")              // switches workspace if parked, then focuses only that window
     }
 
     /// A window from the bottom strip: shown wherever it is (un-minimized, its app unhidden, its
@@ -660,7 +660,7 @@ final class OverviewController {
     private func goCard(_ screen: Int, _ card: Int) {
         let s = screens[screen]
         close()
-        workspaces.switchTo(s.cards[card].workspace, on: s.display, eventTime: PerformanceMonitor.now())
+        workspaces.switchTo(s.cards[card].workspace, on: s.display, eventTime: PerformanceMonitor.now(), via: "overview card")
     }
 }
 

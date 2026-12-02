@@ -15,8 +15,8 @@ public enum WindowLabel {
     /// Short app names: a folder could be called that too, so only dropped from "file — folder — Code".
     static let shortAppNames: Set<String> = ["code", "cursor"]
 
-    /// An editor window's folder and the rest of its title; nil for other apps, or a title with
-    /// no folder part ("Welcome").
+    /// An editor window's folder and the rest of its title; nil for other apps or an empty title.
+    /// A title of one part is the folder alone (a window with no file open): rest "".
     public static func folder(bundleID: String?, title: String, appName: String = "") -> (folder: String, rest: String)? {
         guard let b = bundleID?.lowercased(), folderTitled.contains(b) else { return nil }
         var parts = title.components(separatedBy: separator).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -24,7 +24,7 @@ public enum WindowLabel {
            fullAppNames.contains(last) || (parts.count > 2 && (shortAppNames.contains(last) || last == appName.lowercased())) {
             parts.removeLast()
         }
-        guard parts.count > 1, let folder = parts.last else { return nil }
+        guard let folder = parts.last else { return nil }
         return (folder, parts.dropLast().joined(separator: separator))
     }
 
@@ -36,6 +36,6 @@ public enum WindowLabel {
     /// The switcher's lines under an icon: an editor's folder, then the rest of its title;
     /// anything else, the title alone.
     public static func lines(_ title: String, bundleID: String?) -> (heading: String, detail: String?) {
-        folder(bundleID: bundleID, title: title).map { ($0.folder, $0.rest) } ?? (title, nil)
+        folder(bundleID: bundleID, title: title).map { ($0.folder, $0.rest.isEmpty ? nil : $0.rest) } ?? (title, nil)
     }
 }

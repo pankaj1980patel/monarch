@@ -72,6 +72,14 @@ public enum Action: String, CaseIterable, Sendable, Codable {
 
     public var isSwitcherAction: Bool { rawValue.hasPrefix("switcher.") }
 
+    /// Holding the key repeats it: stepping through the switcher, nudging, growing / shrinking
+    /// and moving focus. Everything else runs once per press (holding ⌥ Tab used to flip
+    /// between two workspaces many times a second).
+    public var repeatsWhenHeld: Bool {
+        isSwitcherAction || nudgeDirection != nil || self == .windowGrow || self == .windowShrink
+            || [.focusWest, .focusEast, .focusNorth, .focusSouth].contains(self)
+    }
+
     // Workspaces: ⌥ N switches the screen under the mouse, ⌥⇧ N sends the focused window
     case workspace1 = "workspace.1", workspace2 = "workspace.2", workspace3 = "workspace.3"
     case workspace4 = "workspace.4", workspace5 = "workspace.5", workspace6 = "workspace.6"

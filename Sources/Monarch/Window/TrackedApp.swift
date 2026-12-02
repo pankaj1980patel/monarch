@@ -202,6 +202,16 @@ final class TrackedApp: @unchecked Sendable {
                              isFullScreen: AX.decodeBool(v[4]) ?? false)
     }
 
+    /// Reads every tracked window again and reports what changed (the engine ignores the rest).
+    /// After displays change, macOS moves windows itself, some while their app is too busy to
+    /// answer: this catches the frames those moves left stale.
+    func refreshFrames() {
+        queue.async { [self] in
+            guard isLive.load(ordering: .sequentiallyConsistent) else { return }
+            for (ref, id) in windows where announcements.announced.contains(id) { upsert(ref.element, id) }
+        }
+    }
+
     /// The AX element of a tracked window. Queue only.
     func element(for id: CGWindowID) -> AXUIElement? {
         windows.first(where: { $0.id == id })?.ref.element

@@ -80,3 +80,14 @@ struct WindowTitleTests {
         expect(WindowLabel.lines("x — y", bundleID: nil) == ("x — y", nil))
     }
 }
+
+/// Holding a key repeats only the actions where that makes sense.
+struct KeyRepeatTests {
+    func testWhichActionsRepeat() {
+        for a: Action in [.switcherNext, .nudgeLeft, .windowGrow, .windowShrink, .focusWest, .focusSouth] { expect(a.repeatsWhenHeld) }
+        // Holding ⌥ Tab flipped between two workspaces many times a second.
+        for a: Action in [.workspaceBackAndForth, .workspace2, .workspaceNext, .toggleOverview, .scratchpadToggle, .snapLeft, .maximize] {
+            expect(!a.repeatsWhenHeld)
+        }
+    }
+}

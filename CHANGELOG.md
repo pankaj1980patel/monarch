@@ -45,6 +45,10 @@ All notable changes to Monarch are listed here. Versions follow [semantic versio
 ### Fixed
 - Unplugging a display no longer resets every display to workspace 1 and brings every parked window back: only that display's windows move onto the remaining one, and the other displays keep their workspaces. Plugging the same display back restores its workspaces, windows and scratchpad. A resolution change or rearrangement keeps all state.
 - Switcher shows a hidden scratchpad window as "scratchpad" instead of workspace 0. App rules now also apply to the first window of an app launched while Monarch is running.
+- Holding a shortcut no longer repeats it: holding ⌥ Tab used to flip between workspaces many times a second. Only the ⌘Tab switcher, nudge, grow / shrink and directional focus repeat while held.
+- After a display is plugged in or unplugged, Monarch reads every window's position again, so a window macOS moved while its app was busy isn't counted on the wrong screen (crossing screens raised another window over it).
+- A display that comes back without a name (after a reconnect) is named again a moment later.
+- The overview shows a VS Code window by its folder name alone. The log says what started each workspace switch, and which window auto focus picked on crossing screens.
 
 ## [0.1.0] - 2026-11-25
 
