@@ -12,6 +12,14 @@ struct AppExposeTests {
         expect(AppExposeModel.matches("workspace 2", f))             // the place counts too
         expect(!AppExposeModel.matches("github gitlab", f))
         expect(AppExposeModel.matches("resume", ["Résumé.pdf"]))      // accents ignored
+        // ⌥⌫ deletes the last word (and the spaces after it), ⌘⌫ everything.
+        expect(AppExposeModel.deletingWord("pull git") == "pull ")
+        expect(AppExposeModel.deletingWord("pull git  ") == "pull ")
+        expect(AppExposeModel.deletingWord("pull") == "")
+        expect(AppExposeModel.editSearch("pull git", keyCode: 51, command: true, option: false) == "")
+        expect(AppExposeModel.editSearch("pull git", keyCode: 51, command: false, option: true) == "pull ")
+        expect(AppExposeModel.editSearch("pull git", keyCode: 51, command: false, option: false) == nil)
+        expect(AppExposeModel.editSearch("pull git", keyCode: 13, command: true, option: false) == nil)
     }
 
     func testOrderIsRecentFirstMinimizedLast() {

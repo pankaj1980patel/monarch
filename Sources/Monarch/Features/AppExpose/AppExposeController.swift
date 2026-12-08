@@ -334,6 +334,9 @@ final class AppExposeController {
             if code == 13 { WindowActions.close(id, engine: engine) } else { WindowActions.minimize(id, engine: engine) }
             return true
         }
+        if let q = AppExposeModel.editSearch(query, keyCode: code, command: mods == [.command], option: mods == [.option]) {
+            search(q); return true                                                          // ⌘⌫ clear, ⌥⌫ word
+        }
         if mods == [.command], code == 1, needsPermission {                                 // ⌘S: Screen Recording settings
             close()
             // Asks macOS first (that's what puts Monarch in the list), then shows the page.

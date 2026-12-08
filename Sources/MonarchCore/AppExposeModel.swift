@@ -24,6 +24,22 @@ public enum AppExposeModel {
         }
     }
 
+    /// The search after ⌥⌫: the last word gone, with the spaces after it.
+    public static func deletingWord(_ query: String) -> String {
+        var s = Substring(query)
+        while s.last?.isWhitespace == true { s.removeLast() }
+        while let c = s.last, !c.isWhitespace { s.removeLast() }
+        return String(s)
+    }
+
+    /// Search keys with modifiers: ⌘⌫ clears it, ⌥⌫ deletes the last word. Nil for any other key.
+    public static func editSearch(_ query: String, keyCode: Int, command: Bool, option: Bool) -> String? {
+        guard keyCode == 51 else { return nil }
+        if command { return "" }
+        if option { return deletingWord(query) }
+        return nil
+    }
+
     /// Apps for ⇥ / ⇧⇥ (next / previous app): the apps of `mru` in that order, then any other
     /// app that has windows (by pid). `appOf` gives a window's app; nil = not tracked.
     public static func apps(mru: [UInt32], appOf: (UInt32) -> Int32?, others: [Int32]) -> [Int32] {
