@@ -9,6 +9,11 @@ public enum OverviewModel {
         public let isActive: Bool
         /// Windows, top-most first.
         public let windows: [UInt32]
+
+        /// The same card with only the windows `keep` returns true for (search).
+        public func keeping(_ keep: (UInt32) -> Bool) -> Card {
+            Card(workspace: workspace, isPlus: isPlus, isActive: isActive, windows: windows.filter(keep))
+        }
     }
 
     /// Cards for one display: every workspace that has windows (plus the active one), in number

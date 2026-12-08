@@ -11,6 +11,7 @@ All notable changes to Monarch are listed here. Versions follow [semantic versio
 - The shortcut sheet starts with a short "How the keys work" legend while the default keys are in use.
 
 ### Added
+- Overview: type to search windows by app, title or workspace; the first match is selected, so ↩ goes there. Esc clears the search.
 - Overview: a card with more windows than fit scrolls (mouse wheel or two fingers over it, or ↓ on its last row / ↑ on its first), so every window on it can be reached.
 - **App Exposé of Monarch's own** (⌥⇧⌘ Space, and the three-finger swipe ↓): every window of the focused app as live pictures in rows, like macOS's, with title and location underneath, including windows on hidden workspaces, on other displays, minimized windows and those of a hidden app. Picking one goes there (shows its workspace, or un-minimizes it). Arrows, ↩, 1–9, ⇥ for the next app, ⌘W / ⌘M, Esc; type to search the windows' titles. The pictures need Screen Recording permission (press ⌘S in App Exposé to allow it; `appExposePreviews: false` turns them off); without it each window shows its app's icon. `gestures.appExpose: "dock"` keeps macOS's App Exposé on the swipe.
 - **Shortcuts…** window (menu bar, or Settings): click an action's key and press the new one; Esc cancels, ⌫ removes, ↺ restores the default. Keys another action uses are refused. Picked keys stay put whatever `keyGrid` says, so both hands can be mixed.
