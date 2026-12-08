@@ -520,7 +520,7 @@ private final class AppExposeView: NSView {
         drawHeader(header, dirty: dirty)
         for (i, item) in items.enumerated() where i < grid.tiles.count {
             guard grid.tiles[i].insetBy(dx: -Self.reach, dy: -Self.reach).intersects(dirty) else { continue }
-            drawWindow(item, preview: grid.previews[i], tile: grid.tiles[i], icon: header.cardIcon, selected: i == selected)
+            drawWindow(item, number: i < 9 ? i + 1 : nil, preview: grid.previews[i], tile: grid.tiles[i], icon: header.cardIcon, selected: i == selected)
         }
     }
 
@@ -543,7 +543,7 @@ private final class AppExposeView: NSView {
 
     /// One window: its live picture (or a card with the app's icon), the selection ring, and
     /// its title and where it is underneath, like macOS's App Exposé.
-    private func drawWindow(_ item: AppExposeItem, preview p: NSRect, tile: NSRect, icon: NSImage?, selected: Bool) {
+    private func drawWindow(_ item: AppExposeItem, number: Int?, preview p: NSRect, tile: NSRect, icon: NSImage?, selected: Bool) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.saveGState()
         if item.minimized && !selected { ctx.setAlpha(0.6) }
@@ -585,7 +585,9 @@ private final class AppExposeView: NSView {
         let title = item.detail.map { item.heading + " — " + $0 } ?? item.heading
         text(title, at: NSRect(x: lx, y: p.maxY + 8, width: lw, height: 17), size: 13, weight: .semibold,
              alpha: selected ? 1 : 0.78, align: .center)
-        text(item.place, at: NSRect(x: lx, y: p.maxY + 25, width: lw, height: 15), size: 11, weight: item.shown ? .semibold : .regular,
+        // Where it is, then the digit that opens it: "Workspace 2 – (3)".
+        let place = number.map { n in item.place.isEmpty ? "(\(n))" : item.place + " – (\(n))" } ?? item.place
+        text(place, at: NSRect(x: lx, y: p.maxY + 25, width: lw, height: 15), size: 11, weight: item.shown ? .semibold : .regular,
              color: item.shown ? Self.blue : NSColor(white: 1, alpha: selected ? 0.7 : 0.45), align: .center)
     }
 
