@@ -119,6 +119,6 @@ To keep the macOS app switcher, turn Monarch's off:
 |---|---|
 | Four fingers ← / → | Next / previous workspace |
 | Three fingers ↑ | Overview |
-| Three fingers ↓ | App Exposé |
+| Three fingers ↓ | App Exposé (Monarch's own, every workspace; ⌥⇧⌘ Space too) |
 
 Turn off the matching gestures in **System Settings → Trackpad → More Gestures** and in the other app, or both will act. Monarch lists conflicts it detects under **Gestures** in its menu.

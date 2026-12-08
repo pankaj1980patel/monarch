@@ -2,7 +2,7 @@
 
 [![Latest release](https://img.shields.io/github/v/release/pankaj1980patel/monarch)](https://github.com/pankaj1980patel/monarch/releases/latest) [![macOS 15+](https://img.shields.io/badge/macOS-15%2B-blue)](#install) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE) [![Swift 6](https://img.shields.io/badge/Swift-6-orange)](Package.swift)
 
-**Monarch is a free, open-source, native window manager for macOS.** It lives in the menu bar and gives you keyboard window snapping, ten virtual workspaces per display, a ⌘Tab switcher that switches *windows* (not apps), a Mission Control–style overview, mouse-follows-focus, and three- and four-finger trackpad gestures. It's written in Swift 6 and AppKit, has no dependencies, and doesn't need Screen Recording permission.
+**Monarch is a free, open-source, native window manager for macOS.** It lives in the menu bar and gives you keyboard window snapping, ten virtual workspaces per display, a ⌘Tab switcher that switches *windows* (not apps), a Mission Control–style overview, mouse-follows-focus, and three- and four-finger trackpad gestures. It's written in Swift 6 and AppKit and has no dependencies. Only Accessibility is required; Screen Recording is asked for only to show live window previews in App Exposé.
 
 If you're looking for an alternative to Rectangle, Magnet, Amethyst, yabai, AeroSpace or a Hammerspoon window setup, and you want workspaces that don't use macOS Spaces, Monarch is built for that.
 
@@ -20,6 +20,7 @@ If you're looking for an alternative to Rectangle, Magnet, Amethyst, yabai, Aero
 | **Tiling on demand** | ⌃⌥⌘ 1…9 tiles the top N windows on the screen under the mouse. ⌃⌥⌘ 0 tiles all of them. |
 | **Workspaces without Spaces** | Each display has ten workspaces of its own (on keys 1–9 and 0), like i3. Switching is instant: no Spaces animation, and System Settings stays as it is. Windows come back exactly where you left them, even after a restart. |
 | **Overview** | A Mission Control–style view of every workspace on every display. Drag windows between workspaces, or do everything from the keyboard. |
+| **App Exposé** | Every window of the focused app as cards, from every workspace and display, minimized ones too. Pick one and Monarch takes you there. ⇥ steps to the next app. |
 | **Window switcher** | ⌘Tab lists every window (most recently used first) and raises only the window you pick. ⌘\` does the same for the current workspace. |
 | **Auto focus** | Move the mouse to another display and the window you last used there gets focus. Optional: hovering over a window of the same app focuses it. |
 | **Directional focus** | Focus the window to the left, right, above or below. |
@@ -31,7 +32,7 @@ If you're looking for an alternative to Rectangle, Magnet, Amethyst, yabai, Aero
 
 - **Event-driven, no polling:** Carbon hotkeys, Accessibility observers and a listen-only mouse tap. Monarch uses no CPU while you aren't doing anything.
 - **A frozen app can't freeze Monarch:** each app gets its own Accessibility queue with a 0.25 s timeout.
-- **Privacy:** no screenshots, no Screen Recording permission, no network access. Only Accessibility is needed.
+- **Privacy:** no network access. Only Accessibility is needed. App Exposé's live window previews are the one thing that captures the screen: they need Screen Recording, are taken only while App Exposé opens, are kept only in memory (never saved to disk), and can be turned off (`appExposePreviews`).
 - **Fails safe:** private APIs (MultitouchSupport, SkyLight focus, Dock notifications) are loaded at runtime and checked. If one is missing on your macOS version, only that feature turns off.
 - **Starts at login and restarts if it crashes,** through a launch agent inside the app bundle.
 
@@ -143,6 +144,7 @@ macOS binds "Switch to Desktop 1–9" to ⌥ 1–9 on some Macs. Monarch's works
 | ⌃⇧ 1…9, 0 | Send every window of the focused app, from any workspace or display, to workspace N on the focused window's display |
 | ⌥⇧ R | Bring back all hidden windows |
 | ⌥⌘ Space | Open or close the overview (⌥ Space is left free for iTerm's hotkey window) |
+| ⌥⇧⌘ Space | Open or close App Exposé for the focused app |
 
 ### Terminal
 
@@ -162,6 +164,14 @@ iTerm's own hotkey usually covers this; bind the actions in `config.jsonc` if yo
 | ⌘ \` / ⌘⇧ \` | Next / previous window in the current workspace only |
 
 While the switcher is open: Tab, ⇧Tab, ← and → move the selection, ↩ or releasing ⌘ picks, ⎋ cancels, and you can hover and click with the mouse.
+
+### App Exposé
+
+⌥⇧⌘ Space, or a three-finger swipe down, shows every window of the focused app on the mouse's display, like macOS's App Exposé: live pictures of the windows, in rows, each keeping its proportions, with its title and where it is ("Workspace 3 (hidden)", "Minimized, from workspace 2") underneath. Unlike macOS's, it includes windows on hidden workspaces and on other displays, minimized windows and those of a hidden app.
+
+The pictures need **Screen Recording** permission. The first time App Exposé opens, macOS asks for it; until it's allowed, the header says so and **S** opens the right page of System Settings. A window that can't be captured (no permission, minimized, its app hidden) shows the app's icon instead. App Exposé opens at once with the last pictures it took (or the app's icon for a window it has no picture of yet) and swaps in fresh ones as they arrive. Pictures are kept only in memory, each until its window closes, and never saved to disk. Set `appExposePreviews` to `false` to never capture anything.
+
+Click a card, or select it with the arrows and press ↩, to go to that window: its workspace is shown, or it is un-minimized, and it gets focus. 1–9 opens the card with that number. ⇥ / ⇧⇥ shows the next or previous app. ⌘W closes the selected window and ⌘M minimizes it, and App Exposé stays open. Esc, a right-click, a click outside the cards, or the same key or swipe closes it. To keep macOS's App Exposé on the swipe instead, set `gestures.appExpose` to `"dock"`.
 
 ### Overview
 
@@ -183,7 +193,7 @@ Windows on no card are listed in a panel along the bottom: minimized windows (wi
 |---|---|
 | Four fingers ← / → | Next / previous workspace |
 | Three fingers ↑ | Open the overview (it follows your fingers) |
-| Three fingers ↓ | App Exposé (swipe again to close) |
+| Three fingers ↓ | App Exposé (swipe again to close). Monarch's own by default; `gestures.appExpose: "dock"` uses macOS's |
 
 **Turn off the matching macOS gestures first.** macOS uses the same swipes for Spaces and Mission Control. If both are on, both will act. Monarch lists any conflicts under **Gestures** in its menu, with a button that opens Trackpad Settings. In **System Settings → Trackpad → More Gestures**, turn off or change *Swipe between full-screen applications*, *Mission Control* and *App Exposé*.
 
@@ -259,6 +269,8 @@ An empty string turns a shortcut off. Above, `""` gives ⌘Tab back to macOS. Sh
 | `appShortcuts` | `{}` | Shortcut → bundle id of an app to open or bring forward, e.g. `{"hyper+c": "com.apple.calculator"}`. A key an action already uses is reported and skipped. Find an app's bundle id with `osascript -e 'id of app "Calculator"'` |
 | `bindings` | see above | Action → shortcut |
 | `gestures.enabled` | `true` | Trackpad gestures on or off |
+| `appExposePreviews` | `true` | Live window pictures in App Exposé (needs Screen Recording). `false`: app icons only, nothing is captured |
+| `gestures.appExpose` | `"monarch"` | What three fingers ↓ opens: `"monarch"` = Monarch's App Exposé (every window of the app, on every workspace), `"dock"` = macOS's App Exposé |
 | `gestures.trigger` | `"swipe"` | Four-finger switch fires during the swipe (`swipe`) or when your fingers lift (`lift`) |
 | `gestures.threeFinger` / `fourFinger` | `0.07` / `0.10` | How far a swipe must travel to count, as a fraction of the trackpad |
 | `gestures.overviewTravel` | `0.18` | Three-finger travel that fully opens the overview |
@@ -267,7 +279,7 @@ An empty string turns a shortcut off. Above, `""` gives ⌘Tab back to macOS. Sh
 
 ### Action names for `bindings`
 
-`snap.left` `snap.right` `snap.top` `snap.bottom` `snap.maximize` `snap.center` `snap.topLeft` `snap.topRight` `snap.bottomLeft` `snap.bottomRight` `snap.leftThird` `snap.centerThird` `snap.rightThird` `snap.leftTwoThirds` `snap.rightTwoThirds` · `screen.moveWest` `screen.moveEast` `screen.moveNextMaximize` `window.fillToggle` · `focus.toggleCrossScreen` `focus.toggleSameAppHover` `focus.otherScreen` `focus.west` `focus.east` `focus.north` `focus.south` · `arrange.all` `arrange.1`…`arrange.9` · `switcher.next` `switcher.previous` `switcher.workspaceNext` `switcher.workspacePrevious` · `workspace.1`…`workspace.10` `workspace.move.1`…`workspace.move.10` `workspace.sendAll.1`…`workspace.sendAll.10` `workspace.gatherApp.1`…`workspace.gatherApp.10` `workspace.moveFollow.1`…`workspace.moveFollow.10` `workspace.backAndForth` `workspace.next` `workspace.previous` `workspace.restoreAll` `workspace.restoreAll.alt` · `window.grow` `window.shrink` `window.nudge.left` `window.nudge.right` `window.nudge.up` `window.nudge.down` `window.swap.west` `window.swap.east` `window.swap.north` `window.swap.south` · `scratchpad.toggle` `scratchpad.set` · `overview.toggle` · `help.show` `config.reload` `gestures.status`
+`snap.left` `snap.right` `snap.top` `snap.bottom` `snap.maximize` `snap.center` `snap.topLeft` `snap.topRight` `snap.bottomLeft` `snap.bottomRight` `snap.leftThird` `snap.centerThird` `snap.rightThird` `snap.leftTwoThirds` `snap.rightTwoThirds` · `screen.moveWest` `screen.moveEast` `screen.moveNextMaximize` `window.fillToggle` · `focus.toggleCrossScreen` `focus.toggleSameAppHover` `focus.otherScreen` `focus.west` `focus.east` `focus.north` `focus.south` · `arrange.all` `arrange.1`…`arrange.9` · `switcher.next` `switcher.previous` `switcher.workspaceNext` `switcher.workspacePrevious` · `workspace.1`…`workspace.10` `workspace.move.1`…`workspace.move.10` `workspace.sendAll.1`…`workspace.sendAll.10` `workspace.gatherApp.1`…`workspace.gatherApp.10` `workspace.moveFollow.1`…`workspace.moveFollow.10` `workspace.backAndForth` `workspace.next` `workspace.previous` `workspace.restoreAll` `workspace.restoreAll.alt` · `window.grow` `window.shrink` `window.nudge.left` `window.nudge.right` `window.nudge.up` `window.nudge.down` `window.swap.west` `window.swap.east` `window.swap.north` `window.swap.south` · `scratchpad.toggle` `scratchpad.set` · `overview.toggle` `appExpose.toggle` · `help.show` `config.reload` `gestures.status`
 
 ### Settings window
 
@@ -368,7 +380,7 @@ Monarch doesn't tile automatically. Windows stay where you put them until you sn
 No. Monarch replaces a Hammerspoon setup and runs on its own, and doesn't talk to Hammerspoon. The [switching guide](docs/guides/switching-to-monarch.md) maps Hammerspoon window-management setups to Monarch's shortcuts.
 
 **Does it need Screen Recording permission?**
-No. The overview and switcher show window titles and app icons, not screenshots.
+Only for App Exposé's live window previews, and it's optional. Without it (or with `appExposePreviews` set to `false`) App Exposé shows app icons instead. The overview and switcher show window titles and app icons, never screenshots.
 
 **Does it work with one display?**
 Yes. Features for multiple displays simply have nothing to do.

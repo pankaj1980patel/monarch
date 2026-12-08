@@ -10,7 +10,8 @@ import Synchronization
 ///   (the same gesture dismisses it); closes App Exposé if the Dock reports it open
 /// - three fingers ↓: the overview follows the fingers closed if it's open; closes App Exposé
 ///   if it's open (the same gesture dismisses it); otherwise opens App Exposé (as soon as the
-///   swipe reaches its distance with the `swipe` trigger, on lift with `lift`)
+///   swipe reaches its distance with the `swipe` trigger, on lift with `lift`): Monarch's own
+///   (`AppExposeController`) or macOS's, as `gestures.appExpose` says
 ///
 /// Ownership: whatever macOS already did wins. If the Dock reports App Exposé or Mission
 /// Control open (or can't tell), Monarch doesn't open the overview; if macOS opens one of them
@@ -24,6 +25,7 @@ final class GestureController {
     private let bridge: MultitouchBridge
     private let workspaces: WorkspaceManager
     private let overview: OverviewController
+    private let appExpose: AppExposeController
     private let perf: PerformanceMonitor
     let dock = DockState()
     private var config: GestureConfig
@@ -52,10 +54,12 @@ final class GestureController {
     private var tokens: [NSObjectProtocol] = []
     private var hotplugWork: DispatchWorkItem?
 
-    init(config: GestureConfig, workspaces: WorkspaceManager, overview: OverviewController, perf: PerformanceMonitor) {
+    init(config: GestureConfig, workspaces: WorkspaceManager, overview: OverviewController,
+         appExpose: AppExposeController, perf: PerformanceMonitor) {
         self.config = config
         self.workspaces = workspaces
         self.overview = overview
+        self.appExpose = appExpose
         self.perf = perf
         bridge = MultitouchBridge(config: config)
         let epoch = self.epoch
@@ -130,7 +134,7 @@ final class GestureController {
         let out = bridge.isRunning ? (stop ? bridge.stop() : bridge.restart()) : GestureOutput()
         if !stop && !bridge.isRunning && wantRunning { bridge.start() }
         cancelInteraction()
-        if out.lifted { overview.gesture(active: false, guardSeconds: config.clickGuard) }
+        if out.lifted { overview.gesture(active: false, guardSeconds: config.clickGuard); appExpose.gesture(active: false, guardSeconds: config.clickGuard) }
         note("reset (\(reason))")
     }
 
@@ -151,7 +155,7 @@ final class GestureController {
     // MARK: Events
 
     private func handle(_ out: GestureOutput, at t: Double) {
-        if out.began { overview.gesture(active: true, guardSeconds: config.clickGuard) }
+        if out.began { overview.gesture(active: true, guardSeconds: config.clickGuard); appExpose.gesture(active: true, guardSeconds: config.clickGuard) }
         if let s = out.locked { locked(s, at: t) }
         if let s = out.crossed { crossed(s, at: t) }
         if let s = out.ended { ended(s, at: t) }
@@ -159,7 +163,7 @@ final class GestureController {
             if case let .overview(opening, _) = interactive { finishOverview(open: !opening, velocity: 0) }   // never left hanging: undo
             interactive = .none
             stopTicker()
-            overview.gesture(active: false, guardSeconds: config.clickGuard)
+            overview.gesture(active: false, guardSeconds: config.clickGuard); appExpose.gesture(active: false, guardSeconds: config.clickGuard)
         }
     }
 
@@ -171,7 +175,7 @@ final class GestureController {
         // The Dock's notifications keep its state current; read its AX tree (a main-thread call
         // that a busy Dock can stall) only when the state isn't known.
         if AppExposeTrigger.needsDockRead(stateKnown: dock.state != .unknown, watching: dock.isWatching) { dock.resync() }
-        if dock.isAppExposeOpen {
+        if appExpose.isOpen || dock.isAppExposeOpen {
             interactive = .appExposeClose(sign: up ? 1 : -1)          // ↑, or ↓ again, dismisses it
         } else if dock.isBusy {
             interactive = .ignored
@@ -199,11 +203,11 @@ final class GestureController {
         guard s.fingers == 3, s.axis == .vertical else { return }
         switch interactive {
         case .appExposeOpen where s.displacement < 0:
-            if dock.openAppExpose(log: { [weak self] in self?.note($0) }) { note("→ App Exposé") }
+            if openAppExpose(at: t) { note("→ App Exposé") }
             interactive = .ignored
             perf.record("15 gesture: swipe → App Exposé requested", since: t)
         case let .appExposeClose(sign) where sign * s.displacement > 0:
-            if dock.closeAppExpose(log: { [weak self] in self?.note($0) }) { note("→ close App Exposé") }
+            if closeAppExpose() { note("→ close App Exposé") }
             interactive = .ignored
             perf.record("15 gesture: swipe → App Exposé requested", since: t)
         default:
@@ -230,16 +234,29 @@ final class GestureController {
                                  : (opening ? "→ overview cancelled" : "→ overview stays"))
         case .appExposeOpen:
             guard -s.displacement >= config.threeFinger else { note("→ too short"); break }
-            if dock.openAppExpose(log: { [weak self] in self?.note($0) }) { note("→ App Exposé") }
+            if openAppExpose(at: t) { note("→ App Exposé") }
         case let .appExposeClose(sign):
             guard sign * s.displacement >= config.threeFinger else { note("→ too short"); break }
-            if dock.closeAppExpose(log: { [weak self] in self?.note($0) }) { note("→ close App Exposé") }
+            if closeAppExpose() { note("→ close App Exposé") }
         case .none, .ignored:
             break
         }
         interactive = .none
         stopTicker()
         perf.record("15 gesture: lift → action started", since: t)
+    }
+
+    /// Monarch's App Exposé, or macOS's (`gestures.appExpose`).
+    private func openAppExpose(at t: Double) -> Bool {
+        guard config.appExpose == .monarch else { return dock.openAppExpose(log: { [weak self] in self?.note($0) }) }
+        appExpose.open(eventTime: t)
+        return appExpose.isOpen
+    }
+
+    /// Closes whichever App Exposé is open: Monarch's, or the Dock's.
+    private func closeAppExpose() -> Bool {
+        if appExpose.isOpen { appExpose.close(); return true }
+        return dock.closeAppExpose(log: { [weak self] in self?.note($0) })
     }
 
     private func stepWorkspace(_ s: SwipeSample, at t: Double) {

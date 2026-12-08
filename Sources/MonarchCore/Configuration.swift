@@ -33,6 +33,8 @@ public struct AppConfiguration: Codable, Sendable, Equatable {
     public var gaps = Gaps()
     /// Drag a window to a screen edge or corner to snap it.
     public var dragToSnap: Bool = false
+    /// App Exposé shows live window previews (needs Screen Recording); off: title cards only.
+    public var appExposePreviews: Bool = true
     /// Where a minimized window opens when picked in the overview's bottom panel (click or ↩).
     public var minimizedOpen: MinimizedOpen = .current
     /// What macOS full screen (green button, ⌃⌘ F, a video's full-screen button) does.
@@ -80,6 +82,7 @@ public struct AppConfiguration: Codable, Sendable, Equatable {
         workspaceNames = try c.decodeIfPresent([String: String].self, forKey: .workspaceNames) ?? [:]
         gaps = try c.decodeIfPresent(Gaps.self, forKey: .gaps) ?? Gaps()
         dragToSnap = try c.decodeIfPresent(Bool.self, forKey: .dragToSnap) ?? false
+        appExposePreviews = try c.decodeIfPresent(Bool.self, forKey: .appExposePreviews) ?? true
         // An unknown value falls back to the default instead of rejecting the whole file.
         minimizedOpen = MinimizedOpen(rawValue: (try? c.decodeIfPresent(String.self, forKey: .minimizedOpen)) ?? "") ?? .current
         fullScreen = FullScreenMode(rawValue: (try? c.decodeIfPresent(String.self, forKey: .fullScreen)) ?? "") ?? .native
