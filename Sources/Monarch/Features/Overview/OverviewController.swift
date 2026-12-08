@@ -400,10 +400,11 @@ final class OverviewController {
     private func setOffset(_ si: Int, _ ci: Int, _ o: Int) { scroll[scrollKey(si, ci)] = o }
 
     /// The windows card `ci` draws, top row first.
-    private func visibleWindows(_ si: Int, _ ci: Int) -> ArraySlice<CGWindowID> {
+    /// Indexed from 0 (the top row), not from the scroll offset.
+    private func visibleWindows(_ si: Int, _ ci: Int) -> [CGWindowID] {
         let s = screens[si], o = offset(si, ci)
         let all = s.cards[ci].windows
-        return all[o..<min(all.count, o + s.shownRows[ci])]
+        return Array(all[o..<min(all.count, o + s.shownRows[ci])])
     }
 
     /// Scrolls card `ci` by `rows` (positive = later windows). The selection stays on its window
@@ -520,7 +521,7 @@ final class OverviewController {
         for (si, s) in screens.enumerated() where s.display.frame.contains(p) {
             let local = CGPoint(x: p.x - s.display.frame.minX, y: p.y - s.display.frame.minY)
             for (ci, f) in s.layout.cardFrames.enumerated() where f.contains(local) {
-                let rows = Array(visibleWindows(si, ci))
+                let rows = visibleWindows(si, ci)
                 for r in rows.indices where OverviewModel.closeButton(row: r, card: f, layout: s.layout).contains(local) {
                     return rows[r]
                 }

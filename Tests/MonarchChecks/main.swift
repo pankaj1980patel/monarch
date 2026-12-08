@@ -695,6 +695,7 @@ run("UndoRemovedTests.testHelpSheetHasNoUndoRow") { UndoRemovedTests().testHelpS
 run("AppExposeTriggerTests.testVerifyWaitIsLongEnoughForASlowDock") { AppExposeTriggerTests().testVerifyWaitIsLongEnoughForASlowDock() }
 run("AppExposeTriggerTests.testFallbackIsRememberedAndForgotten") { AppExposeTriggerTests().testFallbackIsRememberedAndForgotten() }
 run("AppExposeTriggerTests.testDockIsReadOnlyWhenItsStateIsUnknown") { AppExposeTriggerTests().testDockIsReadOnlyWhenItsStateIsUnknown() }
+run("AppExposeTests.testSearchMatchesEveryWordAnyCase") { AppExposeTests().testSearchMatchesEveryWordAnyCase() }
 run("AppExposeTests.testOrderIsRecentFirstMinimizedLast") { AppExposeTests().testOrderIsRecentFirstMinimizedLast() }
 run("AppExposeTests.testAppsForTabAreRecentFirst") { AppExposeTests().testAppsForTabAreRecentFirst() }
 run("AppExposeTests.testLayoutFitsAndIsCentred") { AppExposeTests().testLayoutFitsAndIsCentred() }

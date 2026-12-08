@@ -4,6 +4,16 @@ import MonarchCore
 
 /// Monarch's own App Exposé: card order, grid, keyboard, the swipe setting.
 struct AppExposeTests {
+    func testSearchMatchesEveryWordAnyCase() {
+        let f = ["Safari", "Pull request #12 — GitHub", "Workspace 2 (hidden)"]
+        expect(AppExposeModel.matches("", f))
+        expect(AppExposeModel.matches("github", f))
+        expect(AppExposeModel.matches("pull  GITHUB", f))            // every word, any order, any case
+        expect(AppExposeModel.matches("workspace 2", f))             // the place counts too
+        expect(!AppExposeModel.matches("github gitlab", f))
+        expect(AppExposeModel.matches("resume", ["Résumé.pdf"]))      // accents ignored
+    }
+
     func testOrderIsRecentFirstMinimizedLast() {
         let o = AppExposeModel.order(windows: [5, 3, 9, 7], mru: [9, 42, 3], minimized: [3])
         expect(o == [9, 5, 7, 3])                                   // 42 isn't the app's; 3 is minimized
