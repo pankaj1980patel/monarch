@@ -41,6 +41,8 @@ final class OverviewController {
     /// What's typed: only windows whose app, title or workspace match stay on the cards and
     /// in the bottom panel. Cleared when the overview closes.
     private var query = ""
+    /// ⌘A selected all of it: typing replaces it, ⌫ clears it.
+    private var querySelected = false
     private var panels: [UInt32: OverviewPanel] = [:]     // reused per display id
     private(set) var isOpen = false
 
@@ -317,7 +319,7 @@ final class OverviewController {
             let carrying = grabbed != nil && selection.row > 0
             sel = .init(card: selection.card, row: selection.row, carrying: carrying)
         }
-        var content = OverviewContent(name: s.display.name, query: query, cards: cards, layout: s.layout, selection: sel, version: contentVersion)
+        var content = OverviewContent(name: s.display.name, query: query, querySelected: querySelected, cards: cards, layout: s.layout, selection: sel, version: contentVersion)
         if i == othersScreen, let l = othersLayout() {
             content.othersLayout = l
             content.othersTotal = others.count
@@ -452,7 +454,22 @@ final class OverviewController {
     // MARK: Keyboard
 
     /// Returns true if handled.
+    /// Any key but ⌘A ends a select-all of the search.
     fileprivate func key(_ e: NSEvent, down: Bool) -> Bool {
+        guard down else { return handleKey(e, down: false, selected: false) }
+        let mods = e.modifierFlags.intersection([.command, .control, .option])
+        if mods == [.command], e.keyCode == 0 {                                               // ⌘A: select the search
+            if !query.isEmpty, !querySelected { querySelected = true; redrawSelection() }
+            return true
+        }
+        let wasSelected = querySelected, before = query
+        querySelected = false
+        let handled = handleKey(e, down: true, selected: wasSelected)
+        if wasSelected, isOpen, query == before { redrawSelection() }                         // just unselect
+        return handled
+    }
+
+    private func handleKey(_ e: NSEvent, down: Bool, selected allSelected: Bool) -> Bool {
         let code = Int(e.keyCode)
         let mods = e.modifierFlags.intersection([.command, .control, .option])
         if !down {
@@ -465,8 +482,9 @@ final class OverviewController {
             else { close() }
             return true
         }
-        if let q = AppExposeModel.editSearch(query, keyCode: code, command: mods == [.command], option: mods == [.option]) {
-            search(q); return true                                                                // ⌘⌫ clear, ⌥⌫ word
+        if mods.isEmpty || mods == [.command] || mods == [.option],
+           let q = AppExposeModel.editSearch(query, selected: allSelected, keyCode: code, command: mods == [.command], option: mods == [.option]) {
+            search(q); return true                                                                // ⌫, ⌥⌫ word, ⌘⌫ all
         }
         if mods == [.command], !e.modifierFlags.contains(.shift), [13, 46, 12].contains(code) {   // ⌘W ⌘M ⌘Q
             guard let id = keyboardWindow() else { NSSound.beep(); return true }
@@ -478,7 +496,7 @@ final class OverviewController {
             return true
         }
         guard mods.isEmpty else { return false }
-        if searchKey(e) { return true }
+        if searchKey(e, selected: allSelected) { return true }
         if stripSel != nil { stripKey(e); return true }
         let shift = e.modifierFlags.contains(.shift)
         let held = grabbed != nil
@@ -529,19 +547,18 @@ final class OverviewController {
 
     /// Typing searches: letters and symbols add to the search, ⌫ removes one, and while
     /// searching Space types a space. Digits keep switching / sending. True if it was search.
-    private func searchKey(_ e: NSEvent) -> Bool {
+    private func searchKey(_ e: NSEvent, selected allSelected: Bool) -> Bool {
         let code = Int(e.keyCode)
-        if code == 51 { if !query.isEmpty { search(String(query.dropLast())) }; return true }   // ⌫
         if code == 49 {                                                                       // Space
             guard !query.isEmpty, grabbed == nil else { return false }
-            if !e.isARepeat { search(query + " ") }
+            if !e.isARepeat { search(AppExposeModel.typeInSearch(query, selected: allSelected, " ")) }
             return true
         }
         guard grabbed == nil, OverviewModel.workspace(forKeyCode: code) == nil,
               let typed = e.characters, !typed.isEmpty,
               typed.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && $0.value < 0xF700 && $0 != " " })
         else { return false }
-        search(query + typed)
+        search(AppExposeModel.typeInSearch(query, selected: allSelected, typed))
         return true
     }
 
@@ -824,6 +841,7 @@ struct OverviewContent {
     let name: String
     /// The search typed so far ("" = none).
     var query = ""
+    var querySelected = false
     let cards: [CardContent]
     let layout: OverviewModel.Layout
     let selection: SelectionMark?
@@ -1102,9 +1120,9 @@ private final class OverviewView: NSView {
 
         // Header: display name + hint, rendered when the name or width changes.
         let hRect = CGRect(x: 44, y: 34, width: max(0, bounds.width - 88), height: 34)
-        let hKey = "\(c.name)|\(c.query)|\(Int(hRect.width))|\(scale)"
+        let hKey = "\(c.name)|\(c.query)|\(c.querySelected)|\(Int(hRect.width))|\(scale)"
         if header.superlayer == nil { root.addSublayer(header) }
-        if hKey != headerKey, let img = Self.renderHeader(c.name, query: c.query, size: hRect.size, scale: scale) {
+        if hKey != headerKey, let img = Self.renderHeader(c.name, query: c.query, selected: c.querySelected, size: hRect.size, scale: scale) {
             header.contents = img
             header.contentsScale = scale
             headerKey = hKey
@@ -1258,7 +1276,7 @@ private final class OverviewView: NSView {
         return ctx.makeImage()
     }
 
-    fileprivate static func renderHeader(_ name: String, query: String = "", size: CGSize, scale: CGFloat) -> CGImage? {
+    fileprivate static func renderHeader(_ name: String, query: String = "", selected: Bool = false, size: CGSize, scale: CGFloat) -> CGImage? {
         render(size: size, scale: scale) {
             let header = NSMutableAttributedString(string: name + "   ", attributes: [
                 .font: NSFont.systemFont(ofSize: 22, weight: .bold), .foregroundColor: NSColor.white])
@@ -1266,9 +1284,14 @@ private final class OverviewView: NSView {
                 header.append(NSAttributedString(string: "type to search · click / ↩ go · drag, hold Space + arrows, or ⇧ 1…0, to move · ⌘W close · ⌘M minimize · ⌘Q quit app · Esc close", attributes: [
                     .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor(white: 1, alpha: 0.55)]))
             } else {
-                header.append(NSAttributedString(string: "⌕ " + query + "▏", attributes: [
-                    .font: NSFont.systemFont(ofSize: 17, weight: .semibold),
-                    .foregroundColor: NSColor(red: 0.40, green: 0.64, blue: 1.00, alpha: 1)]))
+                let blue = NSColor(red: 0.40, green: 0.64, blue: 1.00, alpha: 1)
+                let font = NSFont.systemFont(ofSize: 17, weight: .semibold)
+                header.append(NSAttributedString(string: "⌕ ", attributes: [.font: font, .foregroundColor: blue]))
+                // ⌘A: shown selected, like a text field's selection.
+                header.append(NSAttributedString(string: query, attributes: selected
+                    ? [.font: font, .foregroundColor: NSColor.white, .backgroundColor: blue.withAlphaComponent(0.55)]
+                    : [.font: font, .foregroundColor: blue]))
+                if !selected { header.append(NSAttributedString(string: "▏", attributes: [.font: font, .foregroundColor: blue])) }
                 header.append(NSAttributedString(string: "    ↩ go · ⌫ edit · Esc clear search", attributes: [
                     .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor(white: 1, alpha: 0.55)]))
             }

@@ -18,7 +18,11 @@ struct AppExposeTests {
         expect(AppExposeModel.deletingWord("pull") == "")
         expect(AppExposeModel.editSearch("pull git", keyCode: 51, command: true, option: false) == "")
         expect(AppExposeModel.editSearch("pull git", keyCode: 51, command: false, option: true) == "pull ")
-        expect(AppExposeModel.editSearch("pull git", keyCode: 51, command: false, option: false) == nil)
+        expect(AppExposeModel.editSearch("pull git", keyCode: 51, command: false, option: false) == "pull gi")
+        // ⌘A selects it all: ⌫ (any kind) clears it, typing replaces it.
+        expect(AppExposeModel.editSearch("pull git", selected: true, keyCode: 51, command: false, option: true) == "")
+        expect(AppExposeModel.typeInSearch("pull git", selected: true, "s") == "s")
+        expect(AppExposeModel.typeInSearch("pull git", selected: false, "s") == "pull gits")
         expect(AppExposeModel.editSearch("pull git", keyCode: 13, command: true, option: false) == nil)
     }
 
