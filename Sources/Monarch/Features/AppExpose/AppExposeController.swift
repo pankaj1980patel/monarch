@@ -54,6 +54,8 @@ final class AppExposeController {
     /// What a refresh would change (ids, minimized / hidden, rounded sizes). A title alone
     /// changing only redraws, later and coalesced, so a busy terminal doesn't rebuild it.
     private var shape: [String] = []
+    /// What's typed: only windows whose title or place match show.
+    private var query = ""
 
     /// A short on-screen notice ("Finder has no windows").
     var onNotice: ((String) -> Void)?
@@ -94,6 +96,7 @@ final class AppExposeController {
         guard !ids.isEmpty else { onNotice?("\(appName(app)) has no windows"); return }
         willOpen?()
         isOpen = true
+        query = ""
         openedAt = PerformanceMonitor.now()
         pid = app
         display = d
@@ -162,6 +165,9 @@ final class AppExposeController {
         guard let d = display else { return }
         let screens = displays.displays
         items = ids.map { item(for: $0, screens: screens) }
+        if !query.isEmpty {
+            items = items.filter { AppExposeModel.matches(query, [$0.heading, $0.detail ?? "", $0.place]) }
+        }
         layout = AppExposeModel.layout(aspects: items.map { AppExposeModel.aspect($0.rect?.size) }, size: d.frame.size)
         shape = currentShape()
         if retake { failed = [] }
@@ -177,7 +183,7 @@ final class AppExposeController {
         selected = keep.flatMap { k in items.firstIndex { $0.id == k } } ?? 0
         // The first card is the focused window: start on the next one, like ⌘Tab, when the
         // focused window is the app's first card and there's another.
-        if keep == nil, items.count > 1, items[0].id == engine.focusedID, !items[1].minimized { selected = 1 }
+        if keep == nil, query.isEmpty, items.count > 1, items[0].id == engine.focusedID, !items[1].minimized { selected = 1 }
         panel.load(header: header(), items: items, layout: layout, selected: selected, display: d,
                    pictures: pictures.filter { k, _ in ids.contains(k) })
         capturePictures(all: retake, done: done)
@@ -255,13 +261,14 @@ final class AppExposeController {
     }
 
     private func header() -> AppExposeHeader {
-        let n = items.count
+        let n = windows(of: pid).count
         let hidden = engine.hiddenPIDs.contains(pid)
         return AppExposeHeader(name: appName(pid), icon: AppIcons.icon(pid, points: AppExposePanel.headerIcon),
                                cardIcon: AppIcons.icon(pid, points: AppExposePanel.cardIcon),
-                               count: (n == 1 ? "1 window" : "\(n) windows") + (hidden ? "  ·  app hidden" : ""),
+                               count: (query.isEmpty ? "" : "\(items.count) of ") + (n == 1 ? "1 window" : "\(n) windows")
+                                   + (hidden ? "  ·  app hidden" : ""),
                                multipleApps: appOrder().count > 1,
-                               needsPermission: previews && !WindowPreviews.allowed)
+                               needsPermission: previews && !WindowPreviews.allowed, query: query)
     }
 
     private func item(for id: CGWindowID, screens: [Display]) -> AppExposeItem {
@@ -320,11 +327,18 @@ final class AppExposeController {
     fileprivate func key(_ e: NSEvent) -> Bool {
         let code = Int(e.keyCode)
         let mods = e.modifierFlags.intersection([.command, .control, .option])
-        if code == 53 { close(); return true }                                              // ⎋
+        if code == 53 { query.isEmpty ? close() : search(""); return true }                // ⎋: clear search, then close
         if mods == [.command], [13, 46].contains(code) {                                    // ⌘W ⌘M
             guard items.indices.contains(selected) else { NSSound.beep(); return true }
             let id = items[selected].id
             if code == 13 { WindowActions.close(id, engine: engine) } else { WindowActions.minimize(id, engine: engine) }
+            return true
+        }
+        if mods == [.command], code == 1, needsPermission {                                 // ⌘S: Screen Recording settings
+            close()
+            // Asks macOS first (that's what puts Monarch in the list), then shows the page.
+            WindowPreviews.requestOnce()
+            WindowPreviews.openSettings()
             return true
         }
         guard mods.isEmpty else { return false }
@@ -333,22 +347,34 @@ final class AppExposeController {
         case 124: select(AppExposeModel.move(selected, dx: 1, dy: 0, in: layout))
         case 126: select(AppExposeModel.move(selected, dx: 0, dy: -1, in: layout))
         case 125: select(AppExposeModel.move(selected, dx: 0, dy: 1, in: layout))
-        case 36, 76, 49: pick(selected)                                                     // ↩ / enter / Space
-        case 1 where needsPermission:                                                       // S: Screen Recording settings
-            close()
-            // Asks macOS first (that's what puts Monarch in the list), then shows the page.
-            WindowPreviews.requestOnce()
-            WindowPreviews.openSettings()
+        case 36, 76: pick(selected)                                                         // ↩ / enter
+        case 49 where query.isEmpty: pick(selected)                                         // Space (a space while searching)
+        case 51: if !query.isEmpty { search(String(query.dropLast())) }                     // ⌫
         case 48: switchApp(step: e.modifierFlags.contains(.shift) ? -1 : 1)                 // ⇥ / ⇧⇥
         default:
             // 1–9: the card with that number.
-            guard let n = OverviewModel.workspace(forKeyCode: code), n <= 9 else { return false }
-            if n - 1 < items.count { pick(n - 1) } else { NSSound.beep() }
+            if let n = OverviewModel.workspace(forKeyCode: code), n >= 1, n <= 9 {
+                if n - 1 < items.count { pick(n - 1) } else { NSSound.beep() }
+                return true
+            }
+            // Anything else typed searches the windows' titles and places.
+            guard let typed = e.characters, !typed.isEmpty,
+                  typed.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && $0.value < 0xF700 })
+            else { return false }
+            search(query + typed)
         }
         return true
     }
 
     private var needsPermission: Bool { previews && !WindowPreviews.allowed }
+
+    /// Shows only the windows matching `q`, keeping the selected one if it still matches.
+    private func search(_ q: String) {
+        guard q != query else { return }
+        let keep = items.indices.contains(selected) ? items[selected].id : nil
+        query = q
+        load(windows(of: pid), keep: keep)
+    }
 
     private func select(_ i: Int) {
         guard i != selected, items.indices.contains(i) else { return }
@@ -361,6 +387,7 @@ final class AppExposeController {
         let ids = windows(of: next)
         guard !ids.isEmpty else { return }
         pid = next
+        query = ""
         load(ids, keep: nil, retake: true)   // its saved pictures may be from an earlier open
         Motion.announce("\(appName(next)), \(ids.count) window\(ids.count == 1 ? "" : "s")")
     }
@@ -419,6 +446,8 @@ struct AppExposeHeader {
     let multipleApps: Bool
     /// Previews are on but Screen Recording isn't allowed: the header says how to allow it.
     let needsPermission: Bool
+    /// The search typed so far ("" = none).
+    let query: String
 }
 
 /// Borderless panels can't normally become key; this one can, without activating Monarch.
@@ -584,6 +613,10 @@ private final class AppExposeView: NSView {
         dirty.fill()
         guard let header else { return }
         drawHeader(header, dirty: dirty)
+        if items.isEmpty, !header.query.isEmpty {
+            text("No windows match “\(header.query)”", at: NSRect(x: 0, y: bounds.midY - 14, width: bounds.width, height: 28),
+                 size: 20, weight: .medium, alpha: 0.55, align: .center)
+        }
         for (i, item) in items.enumerated() where i < grid.tiles.count {
             guard grid.tiles[i].insetBy(dx: -Self.reach, dy: -Self.reach).intersects(dirty) else { continue }
             drawWindow(item, number: i < 9 ? i + 1 : nil, preview: grid.previews[i], tile: grid.tiles[i], icon: header.cardIcon, selected: i == selected)
@@ -597,12 +630,24 @@ private final class AppExposeView: NSView {
         h.icon?.draw(in: NSRect(x: m, y: 36, width: s, height: s), from: .zero, operation: .sourceOver,
                      fraction: 1, respectFlipped: true, hints: nil)
         let x = m + s + 14, w = area.width - s - 14
-        text(h.name, at: NSRect(x: x, y: 36, width: w, height: 26), size: 21, weight: .bold, alpha: 0.98)
+        // The search field, top right: what's typed, or how to start.
+        let fieldW = min(340, w * 0.4)
+        let field = NSRect(x: bounds.width - m - fieldW, y: 38, width: fieldW, height: 30)
+        let box = NSBezierPath(roundedRect: field, xRadius: 8, yRadius: 8)
+        NSColor(white: 1, alpha: h.query.isEmpty ? 0.07 : 0.14).setFill(); box.fill()
+        (h.query.isEmpty ? NSColor(white: 1, alpha: 0.12) : Self.blue).setStroke(); box.lineWidth = 1; box.stroke()
+        let inner = NSRect(x: field.minX + 12, y: field.minY + 6, width: field.width - 24, height: 18)
+        if h.query.isEmpty {
+            text("⌕  Type to search titles", at: inner, size: 13, weight: .regular, alpha: 0.4)
+        } else {
+            text("⌕  " + h.query + "▏", at: inner, size: 13, weight: .medium, alpha: 0.95)
+        }
+        text(h.name, at: NSRect(x: x, y: 36, width: w - fieldW - 20, height: 26), size: 21, weight: .bold, alpha: 0.98)
         let keys = "←→↑↓ select   ↩ open   1–9 open that one" + (h.multipleApps ? "   ⇥ next app" : "")
-            + "   ⌘W close   ⌘M minimize   ⎋ done"
-        text(h.count + "      " + keys, at: NSRect(x: x, y: 64, width: w, height: 18), size: 12, weight: .regular, alpha: 0.5)
+            + "   ⌘W close   ⌘M minimize   " + (h.query.isEmpty ? "⎋ done" : "⌫ edit   ⎋ clear search")
+        text(h.count + "      " + keys, at: NSRect(x: x, y: 64, width: w - fieldW - 20, height: 18), size: 12, weight: .regular, alpha: 0.5)
         if h.needsPermission {
-            text("Window previews need Screen Recording permission: press S to open System Settings, allow Monarch, then quit and reopen Monarch.",
+            text("Window previews need Screen Recording permission: press ⌘S to open System Settings, allow Monarch, then quit and reopen Monarch.",
                  at: NSRect(x: x, y: 84, width: w, height: 18), size: 12, weight: .medium, color: Self.amber)
         }
     }

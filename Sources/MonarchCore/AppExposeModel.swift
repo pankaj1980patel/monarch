@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 /// Monarch's own App Exposé: every window of one app, as a grid of cards on the mouse's
 /// display. Kept pure so order, layout and keyboard moves can be checked.
@@ -12,6 +13,15 @@ public enum AppExposeModel {
         for id in mru where mine.contains(id) && seen.insert(id).inserted { out.append(id) }
         for id in windows.sorted() where seen.insert(id).inserted { out.append(id) }
         return out.filter { !minimized.contains($0) } + out.filter { minimized.contains($0) }
+    }
+
+    /// Search: whether a window whose labels are `fields` matches `query`. Every word of the
+    /// query must appear somewhere in them, ignoring case and accents. An empty query matches.
+    public static func matches(_ query: String, _ fields: [String]) -> Bool {
+        let text = fields.joined(separator: " ")
+        return query.split(whereSeparator: \.isWhitespace).allSatisfy {
+            text.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        }
     }
 
     /// Apps for ⇥ / ⇧⇥ (next / previous app): the apps of `mru` in that order, then any other

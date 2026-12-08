@@ -63,26 +63,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
         hotkeys.install()
         hotkeys.appHandler = { [unowned self] bundleID in
             guard permissions.isTrusted else { permissions.prompt(); return }
+            if appExpose.isOpen { appExpose.close() }
             appOpener.open(bundleID: bundleID)
         }
         hotkeys.handler = { [unowned self] action, time in
             guard permissions.isTrusted else { permissions.prompt(); return }
+            // Any other shortcut closes App Exposé first: it would keep showing windows as they were.
+            if appExpose.isOpen, action != .toggleAppExpose { appExpose.close() }
             if action.isSwitcherAction {
                 if overview.isOpen { overview.close() }          // one overlay at a time
-                if appExpose.isOpen { appExpose.close() }
                 switcher.perform(action, eventTime: time)
             }
             else if action.isWorkspaceAction || action.isScratchpadAction {
-                if appExpose.isOpen { appExpose.close() }        // it would show where windows were
                 workspaces.perform(action, eventTime: time, via: runningCommand ? "monarch command" : "key")
             }
             else if action == .toggleOverview {
-                if appExpose.isOpen { appExpose.close() }        // one overlay at a time
                 overview.toggle(eventTime: time)
             }
             else if action == .toggleAppExpose { appExpose.toggle(eventTime: time) }
             else if action.isFocusAction || action.isSwapAction {
-                if appExpose.isOpen { appExpose.close() }        // the window it acts on is behind it
                 autoFocus.perform(action, eventTime: time)
             }
             else if action == .showHelp { showHelp() }
