@@ -586,9 +586,24 @@ private final class AppExposeView: NSView {
         text(title, at: NSRect(x: lx, y: p.maxY + 8, width: lw, height: 17), size: 13, weight: .semibold,
              alpha: selected ? 1 : 0.78, align: .center)
         // Where it is, then the digit that opens it: "Workspace 2 – (3)".
-        let place = number.map { n in item.place.isEmpty ? "(\(n))" : item.place + " – (\(n))" } ?? item.place
-        text(place, at: NSRect(x: lx, y: p.maxY + 25, width: lw, height: 15), size: 11, weight: item.shown ? .semibold : .regular,
-             color: item.shown ? Self.blue : NSColor(white: 1, alpha: selected ? 0.7 : 0.45), align: .center)
+        // The number is in amber, so it stands out from the place.
+        // Cut from the middle when it's too long, so the number at the end stays.
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        style.lineBreakMode = .byTruncatingMiddle
+        let line = NSMutableAttributedString(string: item.place, attributes: [
+            .font: NSFont.systemFont(ofSize: 11, weight: item.shown ? .semibold : .regular),
+            .foregroundColor: item.shown ? Self.blue : NSColor(white: 1, alpha: selected ? 0.7 : 0.45),
+            .paragraphStyle: style,
+        ])
+        if let number {
+            line.append(NSAttributedString(string: (item.place.isEmpty ? "" : " – ") + "(\(number))", attributes: [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .bold),
+                .foregroundColor: Self.amber.withAlphaComponent(selected ? 1 : 0.85),
+                .paragraphStyle: style,
+            ]))
+        }
+        line.draw(with: NSRect(x: lx, y: p.maxY + 25, width: lw, height: 15), options: [.usesLineFragmentOrigin])
     }
 
     /// A window with no picture (no permission, minimized, its app hidden): the app's icon in
