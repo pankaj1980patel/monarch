@@ -185,6 +185,9 @@ final class SwitcherController {
         schedule(after: t.delay)
     }
 
+    /// Closes it without picking anything (another overlay is opening).
+    func cancel() { finish(commit: false) }
+
     private func finish(commit: Bool) {
         guard let list else { return }
         let picked = commit && index < list.count ? list[index] : nil

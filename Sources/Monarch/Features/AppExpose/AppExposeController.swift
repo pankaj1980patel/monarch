@@ -44,7 +44,16 @@ final class AppExposeController {
     /// Bumped on every open / close: pictures captured for an earlier open are dropped.
     private var generation = 0
     /// `appExposePreviews` in config.jsonc.
-    var previews = true
+    var previews = true { didSet { if !previews { dropPictures() } } }
+    /// Windows whose capture came back empty this open (not asked for again until the next open).
+    private var failed = Set<CGWindowID>()
+    /// When each saved picture was last shown, to drop the oldest past `pictureBudget`.
+    private var shownAt: [CGWindowID: Double] = [:]
+    /// Most memory the saved pictures may use; the least recently shown go first.
+    private static let pictureBudget = 150 * 1024 * 1024
+    /// What a refresh would change (ids, minimized / hidden, rounded sizes). A title alone
+    /// changing only redraws, later and coalesced, so a busy terminal doesn't rebuild it.
+    private var shape: [String] = []
 
     /// A short on-screen notice ("Finder has no windows").
     var onNotice: ((String) -> Void)?
@@ -59,9 +68,13 @@ final class AppExposeController {
         self.autoFocus = autoFocus
         self.perf = perf
         // While open, the app's windows changing (closed, minimized, renamed, a new one) shows.
-        engine.onUpdate { [unowned self] w in if isOpen, w.pid == pid { scheduleRefresh() } }
+        engine.onUpdate { [unowned self] w in
+            guard isOpen, w.pid == pid else { return }
+            scheduleRefresh(soon: currentShape() != shape)
+        }
         engine.onRemove { [unowned self] id in
             pictures[id] = nil
+            shownAt[id] = nil
             if isOpen, items.contains(where: { $0.id == id }) { scheduleRefresh() }
         }
     }
@@ -86,12 +99,12 @@ final class AppExposeController {
         display = d
         generation += 1
         let gen = generation
-        if previews && !WindowPreviews.allowed { WindowPreviews.requestOnce() }
-        if !previews || !WindowPreviews.allowed { pictures = [:] }
+        if !previews || !WindowPreviews.allowed { dropPictures() }
         // Cached pictures (or the app's icon) show at once; every picture is then re-taken.
         load(ids, keep: nil, retake: true) { [weak self, perf] in
             if self?.generation == gen { perf.record("17 app exposé: open → pictures in", since: eventTime) }
         }
+        guard isOpen else { return }   // too many windows to show
         CATransaction.begin()
         CATransaction.setCompletionBlock { [perf] in perf.record("16 app exposé: open → first frame", since: eventTime) }
         panel.show(on: d)
@@ -150,6 +163,17 @@ final class AppExposeController {
         let screens = displays.displays
         items = ids.map { item(for: $0, screens: screens) }
         layout = AppExposeModel.layout(aspects: items.map { AppExposeModel.aspect($0.rect?.size) }, size: d.frame.size)
+        shape = currentShape()
+        if retake { failed = [] }
+        // So many windows that no card would be big enough to see.
+        if layout.tiles.count != items.count {
+            let name = appName(pid)
+            close()
+            onNotice?("\(name) has too many windows for App Exposé")
+            return
+        }
+        let now = PerformanceMonitor.now()
+        for id in ids where pictures[id] != nil { shownAt[id] = now }
         selected = keep.flatMap { k in items.firstIndex { $0.id == k } } ?? 0
         // The first card is the focused window: start on the next one, like ⌘Tab, when the
         // focused window is the app's first card and there's another.
@@ -164,31 +188,70 @@ final class AppExposeController {
         guard previews, WindowPreviews.allowed else { return }
         let scale = SwitcherController.cocoaScreen(for: display?.id)?.backingScaleFactor ?? 2
         var sides: [CGWindowID: CGFloat] = [:]
-        for (i, item) in items.enumerated() where (all || pictures[item.id] == nil) && item.capturable && i < layout.previews.count {
+        for (i, item) in items.enumerated() where (all || (pictures[item.id] == nil && !failed.contains(item.id))) && item.capturable && i < layout.previews.count {
             let r = layout.previews[i]
             sides[item.id] = max(r.width, r.height) * scale
         }
         guard !sides.isEmpty else { return }
         let gen = generation
         let wanted = sides
+        failed.formUnion(wanted.keys)   // cleared one by one as pictures arrive
         WindowPreviews.capture(Array(wanted.keys), longestSide: { wanted[$0] ?? 800 }, each: { [weak self] id, picture in
             guard let self, self.isOpen, self.generation == gen, self.items.contains(where: { $0.id == id }) else { return }
+            self.failed.remove(id)
             self.pictures[id] = picture.image
+            self.shownAt[id] = PerformanceMonitor.now()
             self.panel.picture(for: id, image: picture.image)
-        }, done: { done?() })
+        }, done: { [weak self] in
+            self?.trimPictures()
+            done?()
+        })
     }
 
-    private func scheduleRefresh() {
+    /// `soon`: windows came, went, changed state or size. Otherwise only a title changed: that
+    /// waits and coalesces.
+    private func scheduleRefresh(soon: Bool = true) {
+        if !soon, refreshWork != nil { return }      // one already coming
         refreshWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.isOpen else { return }
+            self.refreshWork = nil
             let ids = self.windows(of: self.pid)
             guard !ids.isEmpty else { self.close(); return }
             let keep = self.items.indices.contains(self.selected) ? self.items[self.selected].id : nil
             self.load(ids, keep: keep)
         }
         refreshWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (soon ? 0.05 : 0.5), execute: work)
+    }
+
+    /// The app's windows as a refresh sees them, without titles.
+    private func currentShape() -> [String] {
+        let hidden = engine.hiddenPIDs.contains(pid)
+        return windows(of: pid).map { id in
+            let w = engine.windows[id]
+            let size = w.map { "\(Int($0.frame.width / 16))x\(Int($0.frame.height / 16))" } ?? "-"
+            return "\(id) \(w?.isMinimized == true) \(hidden) \(size)"
+        }
+    }
+
+    /// Drops the least recently shown pictures while they take more than `pictureBudget`
+    /// (never one on screen now).
+    private func trimPictures() {
+        func bytes(_ i: CGImage) -> Int { i.bytesPerRow * i.height }
+        var total = pictures.values.reduce(0) { $0 + bytes($1) }
+        guard total > Self.pictureBudget else { return }
+        let onScreen = isOpen ? Set(items.map(\.id)) : []
+        for id in pictures.keys.sorted(by: { (shownAt[$0] ?? 0) < (shownAt[$1] ?? 0) }) where !onScreen.contains(id) {
+            guard total > Self.pictureBudget else { break }
+            if let i = pictures.removeValue(forKey: id) { total -= bytes(i) }
+            shownAt[id] = nil
+        }
+    }
+
+    private func dropPictures() {
+        pictures = [:]
+        shownAt = [:]
     }
 
     private func header() -> AppExposeHeader {
@@ -272,7 +335,10 @@ final class AppExposeController {
         case 125: select(AppExposeModel.move(selected, dx: 0, dy: 1, in: layout))
         case 36, 76, 49: pick(selected)                                                     // ↩ / enter / Space
         case 1 where needsPermission:                                                       // S: Screen Recording settings
-            close(); WindowPreviews.openSettings()
+            close()
+            // Asks macOS first (that's what puts Monarch in the list), then shows the page.
+            WindowPreviews.requestOnce()
+            WindowPreviews.openSettings()
         case 48: switchApp(step: e.modifierFlags.contains(.shift) ? -1 : 1)                 // ⇥ / ⇧⇥
         default:
             // 1–9: the card with that number.

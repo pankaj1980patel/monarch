@@ -112,7 +112,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
         }
         gestures.onNotice = { [unowned self] text in toast.show(text, seconds: 1.4) }
         appExpose.onNotice = { [unowned self] text in toast.show(text, seconds: 1.4) }
-        appExpose.willOpen = { [unowned self] in if overview.isOpen { overview.close() } }
+        appExpose.willOpen = { [unowned self] in   // one overlay at a time
+            if overview.isOpen { overview.close() }
+            if switcher.isOpen { switcher.cancel() }
+        }
         autoFocus.parkedDisplay = { [unowned self] id in workspaces.homeDisplayID(of: id) }
         autoFocus.suspended = { [unowned self] in overview.isOpen || switcher.isOpen || appExpose.isOpen }
         workspaces.focus = { [unowned self] id, metric, start in

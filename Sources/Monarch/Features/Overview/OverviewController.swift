@@ -34,6 +34,10 @@ final class OverviewController {
         let shownRows: [Int]
     }
     private var screens: [Screen] = []
+    /// How far each card's window list is scrolled (wheel, or ↓ past its last row), by display
+    /// and workspace, while the overview is open. 0 = from its first window.
+    private var scroll: [String: Int] = [:]
+    private var wheelRemainder: CGFloat = 0
     private var panels: [UInt32: OverviewPanel] = [:]     // reused per display id
     private(set) var isOpen = false
 
@@ -104,6 +108,8 @@ final class OverviewController {
         guard isOpen else { return }
         isOpen = false
         grabbed = nil
+        scroll = [:]
+        wheelRemainder = 0
         refreshWork?.cancel()
         for s in screens { s.panel.hide() }
     }
@@ -289,9 +295,9 @@ final class OverviewController {
     fileprivate func content(for i: Int) -> OverviewContent {
         let s = screens[i]
         let cards = s.cards.enumerated().map { ci, card -> OverviewContent.CardContent in
-            let rows = card.windows.prefix(s.shownRows[ci]).map(row)
+            let rows = visibleWindows(i, ci).map(row)
             return .init(frame: s.layout.cardFrames[ci], card: card, rows: rows,
-                         more: card.windows.count - s.shownRows[ci],
+                         more: card.windows.count - s.shownRows[ci], above: offset(i, ci),
                          isDropTarget: dropTarget.map { $0.screen == i && $0.card == ci } ?? false,
                          label: card.isPlus ? "" : workspaces.names[card.workspace] ?? "")
         }
@@ -360,7 +366,14 @@ final class OverviewController {
     private func find(_ id: CGWindowID) -> OverviewModel.Selection? {
         for (si, s) in screens.enumerated() {
             for (ci, c) in s.cards.enumerated() {
-                if let ri = c.windows.prefix(s.shownRows[ci]).firstIndex(of: id) { return .init(screen: si, card: ci, row: ri + 1) }
+                guard let at = c.windows.firstIndex(of: id) else { continue }
+                // Scrolled out of sight (or past the rows that fit): scroll its card to it.
+                let shown = s.shownRows[ci]
+                guard shown > 0 else { continue }
+                var o = offset(si, ci)
+                if at < o { o = at } else if at >= o + shown { o = at - shown + 1 }
+                setOffset(si, ci, o)
+                return .init(screen: si, card: ci, row: at - o + 1)
             }
         }
         return nil
@@ -368,7 +381,56 @@ final class OverviewController {
 
     private func selectedWindow() -> CGWindowID? {
         guard isValid(selection), selection.row > 0 else { return nil }
-        return screens[selection.screen].cards[selection.card].windows[selection.row - 1]
+        return visibleWindows(selection.screen, selection.card)[safe: selection.row - 1]
+    }
+
+    // MARK: Scrolling a card's list
+
+    private func scrollKey(_ si: Int, _ ci: Int) -> String {
+        "\(screens[si].display.uuid)#\(screens[si].cards[ci].workspace)"
+    }
+
+    /// How far card `ci` of screen `si` is scrolled, kept within its windows.
+    private func offset(_ si: Int, _ ci: Int) -> Int {
+        let s = screens[si]
+        let most = max(0, s.cards[ci].windows.count - s.shownRows[ci])
+        return min(max(scroll[scrollKey(si, ci)] ?? 0, 0), most)
+    }
+
+    private func setOffset(_ si: Int, _ ci: Int, _ o: Int) { scroll[scrollKey(si, ci)] = o }
+
+    /// The windows card `ci` draws, top row first.
+    private func visibleWindows(_ si: Int, _ ci: Int) -> ArraySlice<CGWindowID> {
+        let s = screens[si], o = offset(si, ci)
+        let all = s.cards[ci].windows
+        return all[o..<min(all.count, o + s.shownRows[ci])]
+    }
+
+    /// Scrolls card `ci` by `rows` (positive = later windows). The selection stays on its window
+    /// while it's in sight. Returns whether it moved.
+    @discardableResult
+    private func scrollCard(_ si: Int, _ ci: Int, by rows: Int) -> Bool {
+        let before = offset(si, ci)
+        setOffset(si, ci, before + rows)
+        let moved = offset(si, ci) - before
+        guard moved != 0 else { setOffset(si, ci, before); return false }
+        if stripSel == nil, selection.screen == si, selection.card == ci, selection.row > 0 {
+            selection.row = min(max(selection.row - moved, 1), screens[si].shownRows[ci])
+        }
+        redrawSelection()
+        return true
+    }
+
+    /// The wheel or a two-finger scroll over a card scrolls its list (one row per row height).
+    fileprivate func scrollWheel(_ e: NSEvent, at p: CGPoint) {
+        guard isOpen, interaction == nil, let hit = hitTest(p), let ci = hit.card else { return }
+        if e.phase == .began || e.momentumPhase == .began { wheelRemainder = 0 }
+        let step = e.hasPreciseScrollingDeltas ? screens[hit.screen].layout.rowHeight : 1
+        wheelRemainder += -e.scrollingDeltaY / step
+        let rows = Int(wheelRemainder.rounded(.towardZero))
+        guard rows != 0 else { return }
+        wheelRemainder -= CGFloat(rows)
+        if !scrollCard(hit.screen, ci, by: rows) { wheelRemainder = 0 }
     }
 
     private func redrawSelection() {
@@ -405,9 +467,16 @@ final class OverviewController {
         switch code {
         case 123: held || shift ? shiftWindow(dx: -1, dy: 0) : moveSelection(dx: -1, dy: 0)
         case 124: held || shift ? shiftWindow(dx: 1, dy: 0) : moveSelection(dx: 1, dy: 0)
-        case 126: held ? shiftWindow(dx: 0, dy: -1) : moveSelection(dx: 0, dy: -1)
+        case 126:
+            if held { shiftWindow(dx: 0, dy: -1); break }
+            // On a card's top row with windows above it: scroll them into sight.
+            if isValid(selection), selection.row == 1, scrollCard(selection.screen, selection.card, by: -1) { break }
+            moveSelection(dx: 0, dy: -1)
         case 125:
             if held { shiftWindow(dx: 0, dy: 1); break }
+            // On a card's last row with windows below it: scroll them into sight.
+            if isValid(selection), selection.row > 0, selection.row == screens[selection.screen].shownRows[selection.card],
+               scrollCard(selection.screen, selection.card, by: 1) { break }
             let before = selection
             moveSelection(dx: 0, dy: 1)
             // Already on the bottom row: ↓ goes into the bottom panel, at its current page.
@@ -451,8 +520,9 @@ final class OverviewController {
         for (si, s) in screens.enumerated() where s.display.frame.contains(p) {
             let local = CGPoint(x: p.x - s.display.frame.minX, y: p.y - s.display.frame.minY)
             for (ci, f) in s.layout.cardFrames.enumerated() where f.contains(local) {
-                for r in 0..<s.shownRows[ci] where OverviewModel.closeButton(row: r, card: f, layout: s.layout).contains(local) {
-                    return s.cards[ci].windows[r]
+                let rows = Array(visibleWindows(si, ci))
+                for r in rows.indices where OverviewModel.closeButton(row: r, card: f, layout: s.layout).contains(local) {
+                    return rows[r]
                 }
             }
             if si == othersScreen, let l = othersLayout() {
@@ -635,7 +705,7 @@ final class OverviewController {
             for (ci, f) in s.layout.cardFrames.enumerated() where f.contains(local) {
                 let r = Int((local.y - f.minY - s.layout.rowsTop) / s.layout.rowHeight)
                 let rowY = local.y - f.minY - s.layout.rowsTop
-                if rowY >= 0, r < s.shownRows[ci] { return (si, ci, s.cards[ci].windows[r]) }
+                if rowY >= 0, let id = visibleWindows(si, ci)[safe: r] { return (si, ci, id) }
                 return (si, ci, nil)
             }
             return (si, nil, nil)
@@ -669,7 +739,10 @@ final class OverviewController {
 /// What one display's overview draws.
 struct OverviewContent {
     struct Row { let id: CGWindowID; let appName: String; let title: String; let icon: NSImage? }
-    struct CardContent { let frame: CGRect; let card: OverviewModel.Card; let rows: [Row]; let more: Int; let isDropTarget: Bool
+    struct CardContent { let frame: CGRect; let card: OverviewModel.Card; let rows: [Row]; let more: Int
+        /// Of the `more` windows not drawn, how many are above the rows (the list is scrolled).
+        var above = 0
+        let isDropTarget: Bool
         /// The workspace's name from config.jsonc ("" = none).
         var label = "" }
     struct SelectionMark: Equatable { let card: Int; let row: Int; let carrying: Bool }
@@ -917,6 +990,7 @@ private final class OverviewView: NSView {
     override func rightMouseDown(with event: NSEvent) { controller.mouseDown(at: Self.axMouse(), right: true) }
     override func mouseDragged(with event: NSEvent) { controller.mouseDragged(to: Self.axMouse()) }
     override func mouseUp(with event: NSEvent) { controller.mouseUp(at: Self.axMouse()) }
+    override func scrollWheel(with event: NSEvent) { controller.scrollWheel(event, at: Self.axMouse()) }
 
     /// Cursor in AX coordinates, valid across displays even mid-drag.
     static func axMouse() -> CGPoint { AutoFocusManager.cursor() }
@@ -1078,14 +1152,14 @@ private final class OverviewView: NSView {
     /// What a card image depends on.
     struct CardKey: Hashable {
         let w: Int, h: Int, scale: Int
-        let workspace: Int, isPlus: Bool, isActive: Bool, count: Int, more: Int
+        let workspace: Int, isPlus: Bool, isActive: Bool, count: Int, more: Int, above: Int
         let rows: [String]
         let label: String
         let rowsTop: Int, rowHeight: Int
         init(_ c: OverviewContent.CardContent, layout: OverviewModel.Layout, scale: CGFloat) {
             w = Int(c.frame.width); h = Int(c.frame.height); self.scale = Int(scale * 100)
             workspace = c.card.workspace; isPlus = c.card.isPlus; isActive = c.card.isActive
-            count = c.card.windows.count; more = c.more; label = c.label
+            count = c.card.windows.count; more = c.more; above = c.above; label = c.label
             rows = c.rows.map { "\($0.id)\u{1}\($0.appName)\u{1}\($0.title)" }
             rowsTop = Int(layout.rowsTop); rowHeight = Int(layout.rowHeight)
         }
@@ -1206,7 +1280,10 @@ private final class OverviewView: NSView {
                 ry += layout.rowHeight
             }
             if card.more > 0 {
-                ("+\(card.more) more" as NSString).draw(in: NSRect(x: 18, y: ry + 10, width: w - 36, height: 20), withAttributes: [
+                let below = card.more - card.above
+                let line = [card.above > 0 ? "↑ \(card.above) above" : nil, below > 0 ? "+\(below) more" : nil]
+                    .compactMap { $0 }.joined(separator: "   ·   ")
+                (line as NSString).draw(in: NSRect(x: 18, y: ry + 10, width: w - 36, height: 20), withAttributes: [
                     .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor(white: 1, alpha: 0.5)])
             }
         }
@@ -1312,4 +1389,9 @@ extension OverviewView {
         }
         return ctx.makeImage()
     }
+}
+
+private extension Collection {
+    /// The element at `i`, or nil when `i` is out of range.
+    subscript(safe i: Index) -> Element? { indices.contains(i) ? self[i] : nil }
 }
