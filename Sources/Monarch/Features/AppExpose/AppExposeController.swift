@@ -295,7 +295,7 @@ final class AppExposeController {
         let ids = windows(of: next)
         guard !ids.isEmpty else { return }
         pid = next
-        load(ids, keep: nil)
+        load(ids, keep: nil, retake: true)   // its saved pictures may be from an earlier open
         Motion.announce("\(appName(next)), \(ids.count) window\(ids.count == 1 ? "" : "s")")
     }
 
@@ -536,7 +536,7 @@ private final class AppExposeView: NSView {
             + "   ⌘W close   ⌘M minimize   ⎋ done"
         text(h.count + "      " + keys, at: NSRect(x: x, y: 64, width: w, height: 18), size: 12, weight: .regular, alpha: 0.5)
         if h.needsPermission {
-            text("Window previews need Screen Recording permission: press S to open System Settings, allow Monarch, then open App Exposé again.",
+            text("Window previews need Screen Recording permission: press S to open System Settings, allow Monarch, then quit and reopen Monarch.",
                  at: NSRect(x: x, y: 84, width: w, height: 18), size: 12, weight: .medium, color: Self.amber)
         }
     }
@@ -579,7 +579,8 @@ private final class AppExposeView: NSView {
         }
 
         // Title, and where it is, centred under the window.
-        let lw = max(tile.width, 160)
+        // As wide as the window plus half the gap each side, so neighbours' titles don't overlap.
+        let lw = tile.width + AppExposeModel.gapX
         let lx = tile.midX - lw / 2
         let title = item.detail.map { item.heading + " — " + $0 } ?? item.heading
         text(title, at: NSRect(x: lx, y: p.maxY + 8, width: lw, height: 17), size: 13, weight: .semibold,
