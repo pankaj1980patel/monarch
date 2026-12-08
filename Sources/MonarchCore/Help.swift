@@ -14,8 +14,9 @@ public enum HelpSheet {
         public init(cross: Bool, hover: Bool) { self.cross = cross; self.hover = hover } }
 
     /// Builds the sections from the live bindings (a rebound or disabled key shows as it is).
+    /// `dockAppExpose`: the three-finger ↓ opens macOS's App Exposé (`gestures.appExpose: "dock"`).
     public static func sections(bindings: [Action: Shortcut], states: States, gestures: Bool,
-                                alsoLeftGrid: Bool = false) -> [Section] {
+                                dockAppExpose: Bool = false, alsoLeftGrid: Bool = false) -> [Section] {
         func k(_ a: Action) -> String? { bindings[a]?.description }
         func row(_ a: Action, _ text: String) -> Row? { k(a).map { Row(keys: $0, text: text) } }
         /// "⌥ 1" … "⌥ 9" as one row "⌥ 1…9", when all nine follow the pattern; "⌥ 1…9, 0" when
@@ -81,8 +82,9 @@ public enum HelpSheet {
             family(.moveFollow1, .moveFollow9, .moveFollow10, "Send focused window to workspace N and go there"),
             gestures ? Row(keys: "4 fingers", text: "Swipe ← next / → previous workspace") : nil,
             row(.toggleOverview, "Overview" + (gestures ? " (also 3-finger swipe ↑)" : "")),
-            row(.toggleAppExpose, "App Exposé: every window of the focused app" + (gestures ? " (also 3-finger swipe ↓)" : "")),
-            gestures && k(.toggleAppExpose) == nil ? Row(keys: "3 fingers", text: "Swipe ↓ App Exposé (again to close)") : nil,
+            row(.toggleAppExpose, "App Exposé: every window of the focused app" + (gestures && !dockAppExpose ? " (also 3-finger swipe ↓)" : "")),
+            gestures && (dockAppExpose || k(.toggleAppExpose) == nil)
+                ? Row(keys: "3 fingers", text: "Swipe ↓ " + (dockAppExpose ? "macOS's App Exposé" : "App Exposé") + " (again to close)") : nil,
             row(.scratchpadToggle, "Scratchpad window: show here / hide / focus"),
             row(.scratchpadSet, "Make the focused window the scratchpad window (again to clear)"),
             row(.restoreAllWindows, "Bring back all hidden windows"),

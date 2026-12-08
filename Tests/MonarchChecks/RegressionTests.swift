@@ -1430,6 +1430,10 @@ struct HelpRegressionTests {
         expect(!ws.rows.contains { $0.keys == "3 fingers" })
         var noKey = defaults(); noKey[.toggleAppExpose] = nil
         expect(HelpSheet.sections(bindings: noKey, states: st, gestures: true).flatMap(\.rows).contains { $0.keys == "3 fingers" })
+        // gestures.appExpose "dock": the swipe is macOS's, so the key's row doesn't claim it.
+        let dock = HelpSheet.sections(bindings: defaults(), states: st, gestures: true, dockAppExpose: true).flatMap(\.rows)
+        expect(dock.contains { $0.keys == "⌥⇧⌘ Space" && !$0.text.contains("swipe") })
+        expect(dock.contains { $0.keys == "3 fingers" && $0.text.hasPrefix("Swipe ↓ macOS's App Exposé") })
         expect(ws.rows.contains { $0.text == "Overview (also 3-finger swipe ↑)" && $0.keys == "⌥⌘ Space" })
         let snap = s.first { $0.title == "Snap" }!
         expect(snap.rows.last == HelpSheet.Row(keys: "⌃⌥⌘ 1…9", text: "Tile top N windows (0 = all)"))

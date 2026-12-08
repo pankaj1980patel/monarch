@@ -73,6 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
                 switcher.perform(action, eventTime: time)
             }
             else if action.isWorkspaceAction || action.isScratchpadAction {
+                if appExpose.isOpen { appExpose.close() }        // it would show where windows were
                 workspaces.perform(action, eventTime: time, via: runningCommand ? "monarch command" : "key")
             }
             else if action == .toggleOverview {
@@ -80,7 +81,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
                 overview.toggle(eventTime: time)
             }
             else if action == .toggleAppExpose { appExpose.toggle(eventTime: time) }
-            else if action.isFocusAction || action.isSwapAction { autoFocus.perform(action, eventTime: time) }
+            else if action.isFocusAction || action.isSwapAction {
+                if appExpose.isOpen { appExpose.close() }        // the window it acts on is behind it
+                autoFocus.perform(action, eventTime: time)
+            }
             else if action == .showHelp { showHelp() }
             else if action == .gestureStatus { showGestureStatus() }
             else if action == .reloadConfig { reload() }
@@ -591,6 +595,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
         for (a, r) in hotkeys.registrations where r.ok { bindings[a] = r.shortcut }
         let g = (config.gestures?.enabled ?? false) && gestures.isRunning
         var sections = HelpSheet.sections(bindings: bindings, states: .init(cross: config.crossScreenFocus, hover: config.sameAppHover), gestures: g,
+                                         dockAppExpose: config.gestures?.appExpose == .dock,
                                          alsoLeftGrid: hotkeys.extraRegistrations.contains { $0.ok })
         let apps = config.resolvedAppShortcuts().filter { item in hotkeys.appRegistrations.contains { $0.key == item.key && $0.ok } }
         if !apps.isEmpty {
