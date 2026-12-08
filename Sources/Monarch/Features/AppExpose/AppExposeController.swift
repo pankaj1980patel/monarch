@@ -56,6 +56,8 @@ final class AppExposeController {
     private var shape: [String] = []
     /// What's typed: only windows whose title or place match show.
     private var query = ""
+    /// ⌘A selected all of it: typing replaces it, ⌫ clears it.
+    private var querySelected = false
 
     /// A short on-screen notice ("Finder has no windows").
     var onNotice: ((String) -> Void)?
@@ -268,7 +270,7 @@ final class AppExposeController {
                                count: (query.isEmpty ? "" : "\(items.count) of ") + (n == 1 ? "1 window" : "\(n) windows")
                                    + (hidden ? "  ·  app hidden" : ""),
                                multipleApps: appOrder().count > 1,
-                               needsPermission: previews && !WindowPreviews.allowed, query: query)
+                               needsPermission: previews && !WindowPreviews.allowed, query: query, querySelected: querySelected)
     }
 
     private func item(for id: CGWindowID, screens: [Display]) -> AppExposeItem {
@@ -323,19 +325,32 @@ final class AppExposeController {
 
     // MARK: Keyboard
 
-    /// Returns true if handled.
+    /// Returns true if handled. Any key but ⌘A ends a select-all of the search.
     fileprivate func key(_ e: NSEvent) -> Bool {
         let code = Int(e.keyCode)
         let mods = e.modifierFlags.intersection([.command, .control, .option])
+        if mods == [.command], code == 0 {                                                  // ⌘A: select the search
+            if !query.isEmpty, !querySelected { querySelected = true; panel.header(header()) }
+            return true
+        }
+        let wasSelected = querySelected, before = query
+        querySelected = false
+        let handled = handleKey(e, code: code, mods: mods, selected: wasSelected)
+        if wasSelected, isOpen, query == before { panel.header(header()) }                  // just unselect
+        return handled
+    }
+
+    private func handleKey(_ e: NSEvent, code: Int, mods: NSEvent.ModifierFlags, selected allSelected: Bool) -> Bool {
         if code == 53 { query.isEmpty ? close() : search(""); return true }                // ⎋: clear search, then close
         if mods == [.command], [13, 46].contains(code) {                                    // ⌘W ⌘M
-            guard items.indices.contains(selected) else { NSSound.beep(); return true }
-            let id = items[selected].id
+            guard items.indices.contains(self.selected) else { NSSound.beep(); return true }
+            let id = items[self.selected].id
             if code == 13 { WindowActions.close(id, engine: engine) } else { WindowActions.minimize(id, engine: engine) }
             return true
         }
-        if let q = AppExposeModel.editSearch(query, keyCode: code, command: mods == [.command], option: mods == [.option]) {
-            search(q); return true                                                          // ⌘⌫ clear, ⌥⌫ word
+        if mods.isEmpty || mods == [.command] || mods == [.option],
+           let q = AppExposeModel.editSearch(query, selected: allSelected, keyCode: code, command: mods == [.command], option: mods == [.option]) {
+            search(q); return true                                                          // ⌫, ⌥⌫ word, ⌘⌫ all
         }
         if mods == [.command], code == 1, needsPermission {                                 // ⌘S: Screen Recording settings
             close()
@@ -346,13 +361,12 @@ final class AppExposeController {
         }
         guard mods.isEmpty else { return false }
         switch code {
-        case 123: select(AppExposeModel.move(selected, dx: -1, dy: 0, in: layout))
-        case 124: select(AppExposeModel.move(selected, dx: 1, dy: 0, in: layout))
-        case 126: select(AppExposeModel.move(selected, dx: 0, dy: -1, in: layout))
-        case 125: select(AppExposeModel.move(selected, dx: 0, dy: 1, in: layout))
-        case 36, 76: pick(selected)                                                         // ↩ / enter
-        case 49 where query.isEmpty: pick(selected)                                         // Space (a space while searching)
-        case 51: if !query.isEmpty { search(String(query.dropLast())) }                     // ⌫
+        case 123: select(AppExposeModel.move(self.selected, dx: -1, dy: 0, in: layout))
+        case 124: select(AppExposeModel.move(self.selected, dx: 1, dy: 0, in: layout))
+        case 126: select(AppExposeModel.move(self.selected, dx: 0, dy: -1, in: layout))
+        case 125: select(AppExposeModel.move(self.selected, dx: 0, dy: 1, in: layout))
+        case 36, 76: pick(self.selected)                                                         // ↩ / enter
+        case 49 where query.isEmpty: pick(self.selected)                                         // Space (a space while searching)
         case 48: switchApp(step: e.modifierFlags.contains(.shift) ? -1 : 1)                 // ⇥ / ⇧⇥
         default:
             // 1–9: the card with that number.
@@ -364,7 +378,7 @@ final class AppExposeController {
             guard let typed = e.characters, !typed.isEmpty,
                   typed.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && $0.value < 0xF700 })
             else { return false }
-            search(query + typed)
+            search(AppExposeModel.typeInSearch(query, selected: allSelected, typed))
         }
         return true
     }
@@ -451,6 +465,8 @@ struct AppExposeHeader {
     let needsPermission: Bool
     /// The search typed so far ("" = none).
     let query: String
+    /// ⌘A: the search text is all selected.
+    var querySelected = false
 }
 
 /// Borderless panels can't normally become key; this one can, without activating Monarch.
@@ -497,6 +513,7 @@ private final class AppExposePanel {
     }
 
     func select(_ i: Int) { view.select(i) }
+    func header(_ h: AppExposeHeader) { view.setHeader(h) }
     func picture(for id: CGWindowID, image: CGImage) { view.picture(for: id, image: image) }
 
     func show(on display: Display) {
@@ -587,6 +604,11 @@ private final class AppExposeView: NSView {
         for k in [old, i] where grid.tiles.indices.contains(k) { setNeedsDisplay(grid.tiles[k].insetBy(dx: -Self.reach, dy: -Self.reach)) }
     }
 
+    func setHeader(_ h: AppExposeHeader) {
+        header = h
+        setNeedsDisplay(NSRect(x: 0, y: 0, width: bounds.width, height: AppExposeModel.top))
+    }
+
     /// A window's picture arrived: draw it in place of its card.
     func picture(for id: CGWindowID, image: CGImage) {
         guard let i = items.firstIndex(where: { $0.id == id }), i < grid.tiles.count else { return }
@@ -643,7 +665,14 @@ private final class AppExposeView: NSView {
         if h.query.isEmpty {
             text("⌕  Type to search titles", at: inner, size: 13, weight: .regular, alpha: 0.4)
         } else {
-            text("⌕  " + h.query + "▏", at: inner, size: 13, weight: .medium, alpha: 0.95)
+            let line = NSMutableAttributedString(string: "⌕  ", attributes: [
+                .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor(white: 1, alpha: 0.95)])
+            var q: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13, weight: .medium),
+                                                    .foregroundColor: NSColor(white: 1, alpha: 0.95)]
+            if h.querySelected { q[.backgroundColor] = Self.blue.withAlphaComponent(0.55) }
+            line.append(NSAttributedString(string: h.query, attributes: q))
+            if !h.querySelected { line.append(NSAttributedString(string: "▏", attributes: q)) }
+            line.draw(with: inner, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         }
         text(h.name, at: NSRect(x: x, y: 36, width: w - fieldW - 20, height: 26), size: 21, weight: .bold, alpha: 0.98)
         let keys = "←→↑↓ select   ↩ open   1–9 open that one" + (h.multipleApps ? "   ⇥ next app" : "")

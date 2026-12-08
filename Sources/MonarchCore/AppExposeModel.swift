@@ -32,12 +32,18 @@ public enum AppExposeModel {
         return String(s)
     }
 
-    /// Search keys with modifiers: ⌘⌫ clears it, ⌥⌫ deletes the last word. Nil for any other key.
-    public static func editSearch(_ query: String, keyCode: Int, command: Bool, option: Bool) -> String? {
+    /// ⌫ on the search: one character, ⌥⌫ the last word, ⌘⌫ all of it; with the text all
+    /// selected (⌘A), any of them clears it. Nil for any other key.
+    public static func editSearch(_ query: String, selected: Bool = false, keyCode: Int, command: Bool, option: Bool) -> String? {
         guard keyCode == 51 else { return nil }
-        if command { return "" }
+        if command || selected { return "" }
         if option { return deletingWord(query) }
-        return nil
+        return String(query.dropLast())
+    }
+
+    /// Text typed into the search: added to it, or in place of it when it's all selected (⌘A).
+    public static func typeInSearch(_ query: String, selected: Bool, _ typed: String) -> String {
+        selected ? typed : query + typed
     }
 
     /// Apps for ⇥ / ⇧⇥ (next / previous app): the apps of `mru` in that order, then any other
