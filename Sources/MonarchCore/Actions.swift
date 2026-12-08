@@ -120,6 +120,8 @@ public enum Action: String, CaseIterable, Sendable, Codable {
 
     // Overview (custom Mission Control)
     case toggleOverview = "overview.toggle"
+    /// Monarch's App Exposé: every window of the focused app (also the three-finger swipe ↓).
+    case toggleAppExpose = "appExpose.toggle"
 
     // Terminal (the app in config.jsonc's "terminalApp", iTerm by default)
     case openTerminal = "app.terminal"                      // open it, or bring it forward
@@ -211,6 +213,7 @@ public enum Action: String, CaseIterable, Sendable, Codable {
         case .restoreAllWindows: "alt+shift+r"
         case .restoreAllWindowsAlt: ""
         case .toggleOverview: "alt+cmd+space"
+        case .toggleAppExpose: "alt+cmd+shift+space"
         case .openTerminal: ""
         case .newTerminalWindow: ""
         case .windowGrow: "ctrl+alt+="

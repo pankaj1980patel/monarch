@@ -1424,7 +1424,12 @@ struct HelpRegressionTests {
         expect(ws.rows.contains(HelpSheet.Row(keys: "⌥ 1…9, 0", text: "Show workspace N on screen under mouse (0 = 10)")))
         expect(ws.rows.contains(HelpSheet.Row(keys: "⌥⇧ 1…9, 0", text: "Send focused window to workspace N")))
         expect(ws.rows.contains(HelpSheet.Row(keys: "⌃⌥⇧ 1…9, 0", text: "Send all windows on screen to workspace N")))
-        expect(ws.rows.contains { $0.keys == "4 fingers" } && ws.rows.contains { $0.keys == "3 fingers" })
+        expect(ws.rows.contains { $0.keys == "4 fingers" })
+        // The three-finger ↓ is on the App Exposé key's row; its own row only when that key is off.
+        expect(ws.rows.contains { $0.keys == "⌥⇧⌘ Space" && $0.text.hasSuffix("(also 3-finger swipe ↓)") })
+        expect(!ws.rows.contains { $0.keys == "3 fingers" })
+        var noKey = defaults(); noKey[.toggleAppExpose] = nil
+        expect(HelpSheet.sections(bindings: noKey, states: st, gestures: true).flatMap(\.rows).contains { $0.keys == "3 fingers" })
         expect(ws.rows.contains { $0.text == "Overview (also 3-finger swipe ↑)" && $0.keys == "⌥⌘ Space" })
         let snap = s.first { $0.title == "Snap" }!
         expect(snap.rows.last == HelpSheet.Row(keys: "⌃⌥⌘ 1…9", text: "Tile top N windows (0 = all)"))

@@ -695,6 +695,12 @@ run("UndoRemovedTests.testHelpSheetHasNoUndoRow") { UndoRemovedTests().testHelpS
 run("AppExposeTriggerTests.testVerifyWaitIsLongEnoughForASlowDock") { AppExposeTriggerTests().testVerifyWaitIsLongEnoughForASlowDock() }
 run("AppExposeTriggerTests.testFallbackIsRememberedAndForgotten") { AppExposeTriggerTests().testFallbackIsRememberedAndForgotten() }
 run("AppExposeTriggerTests.testDockIsReadOnlyWhenItsStateIsUnknown") { AppExposeTriggerTests().testDockIsReadOnlyWhenItsStateIsUnknown() }
+run("AppExposeTests.testOrderIsRecentFirstMinimizedLast") { AppExposeTests().testOrderIsRecentFirstMinimizedLast() }
+run("AppExposeTests.testAppsForTabAreRecentFirst") { AppExposeTests().testAppsForTabAreRecentFirst() }
+run("AppExposeTests.testLayoutFitsAndIsCentred") { AppExposeTests().testLayoutFitsAndIsCentred() }
+run("AppExposeTests.testArrowKeys") { AppExposeTests().testArrowKeys() }
+run("AppExposeTests.testMiniMapKeepsProportions") { AppExposeTests().testMiniMapKeepsProportions() }
+run("AppExposeTests.testShortcutAndSwipeSetting") { try AppExposeTests().testShortcutAndSwipeSetting() }
 run("DiscoveryRetryTests.testBackoffThenGiveUp") { DiscoveryRetryTests().testBackoffThenGiveUp() }
 run("DiscoveryRetryTests.testResubscribeAtMostEveryTenSeconds") { DiscoveryRetryTests().testResubscribeAtMostEveryTenSeconds() }
 run("CardBitmapTests.testBitmapCoversOnlyDrawnRows") { CardBitmapTests().testBitmapCoversOnlyDrawnRows() }

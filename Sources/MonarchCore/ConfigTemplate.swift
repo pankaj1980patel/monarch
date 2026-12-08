@@ -102,6 +102,8 @@ public enum ConfigTemplate {
         .init(key: "sameAppHover", doc: ["Hovering moves focus between windows of the focused app (⌃⌥ H toggles it). true | false"]),
         .init(key: "followOnSend", doc: ["⌥⇧ N also switches to workspace N, with the window. true | false"]),
         .init(key: "dragToSnap", doc: ["Drag a window to a screen edge or corner to snap it. true | false"]),
+        .init(key: "appExposePreviews", doc: ["App Exposé (⌥⇧⌘ Space) shows live window previews, like macOS's. Needs Screen Recording",
+                                               "permission; without it, or set to false, each window is a card with its title. true | false"]),
         .init(key: "fullScreen", doc: ["What macOS full screen (green button, ⌃⌘ F, a video's full-screen button) does:",
                                         "\"native\" = macOS full screen, in its own Space   \"fill\" = Monarch fills the screen instead,",
                                         "so the window stays on its workspace (⌥ F gives the old size back)."]),
@@ -115,6 +117,7 @@ public enum ConfigTemplate {
     private static let gestureDocs: [(String, String)] = [
         ("enabled", "Trackpad gestures on. true | false"),
         ("trigger", "Four-finger workspace switch: \"swipe\" = as soon as the distance is reached, \"lift\" = when the fingers come up"),
+        ("appExpose", "Three fingers ↓: \"monarch\" = Monarch's App Exposé (every window of the app, all workspaces) | \"dock\" = macOS's"),
         ("threeFinger", "Distance (fraction of the trackpad) a three-finger swipe must travel. 0.005 … 0.5"),
         ("fourFinger", "Same for four fingers. 0.005 … 0.5"),
         ("ratio", "The main direction must be this many times the other one. 1 … 5"),
@@ -176,7 +179,7 @@ public enum ConfigTemplate {
         items.append(.field(key: "bindings", value: .object(bindingItems(object)), active: true, note: nil))
 
         // "gestures"
-        docs(["Trackpad gestures: 4 fingers ← → switch workspace, 3 fingers ↑ overview, ↓ App Exposé."])
+        docs(["Trackpad gestures: 4 fingers ← → switch workspace, 3 fingers ↑ overview, ↓ App Exposé (⌥⇧⌘ Space opens it too)."])
         let gestureDefaults = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(GestureConfig()))) as? [String: Any] ?? [:]
         let g = object["gestures"] as? [String: Any]
         var gItems: [Item] = []

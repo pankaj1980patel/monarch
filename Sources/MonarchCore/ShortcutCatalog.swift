@@ -35,6 +35,7 @@ public enum ShortcutCatalog {
             (.workspaceBackAndForth, "Back to the last workspace"),
             (.workspaceNext, "Next workspace"), (.workspacePrevious, "Previous workspace"),
             (.toggleOverview, "Overview"),
+            (.toggleAppExpose, "App Exposé: windows of the focused app"),
             (.scratchpadToggle, "Scratchpad: show / hide"), (.scratchpadSet, "Make this the scratchpad window"),
             (.restoreAllWindows, "Bring back all hidden windows"), (.restoreAllWindowsAlt, "Bring back all hidden windows (second key)"),
         ]),

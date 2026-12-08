@@ -20,8 +20,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
     private lazy var workspaces = WorkspaceManager(engine: engine, displays: displays, perf: perf)
     private lazy var overview = OverviewController(engine: engine, displays: displays, workspaces: workspaces,
                                                    perf: perf)
+    private lazy var appExpose = AppExposeController(engine: engine, displays: displays, workspaces: workspaces,
+                                                     autoFocus: autoFocus, perf: perf)
     private lazy var gestures = GestureController(config: config.gestures ?? GestureConfig(), workspaces: workspaces,
-                                                  overview: overview, perf: perf)
+                                                  overview: overview, appExpose: appExpose, perf: perf)
     private let sheet = SheetPanel()
     private lazy var switcher = SwitcherController(engine: engine, displays: displays, autoFocus: autoFocus,
                                                    hotkeys: hotkeys, workspaces: workspaces, perf: perf)
@@ -67,12 +69,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
             guard permissions.isTrusted else { permissions.prompt(); return }
             if action.isSwitcherAction {
                 if overview.isOpen { overview.close() }          // one overlay at a time
+                if appExpose.isOpen { appExpose.close() }
                 switcher.perform(action, eventTime: time)
             }
             else if action.isWorkspaceAction || action.isScratchpadAction {
                 workspaces.perform(action, eventTime: time, via: runningCommand ? "monarch command" : "key")
             }
-            else if action == .toggleOverview { overview.toggle(eventTime: time) }
+            else if action == .toggleOverview {
+                if appExpose.isOpen { appExpose.close() }        // one overlay at a time
+                overview.toggle(eventTime: time)
+            }
+            else if action == .toggleAppExpose { appExpose.toggle(eventTime: time) }
             else if action.isFocusAction || action.isSwapAction { autoFocus.perform(action, eventTime: time) }
             else if action == .showHelp { showHelp() }
             else if action == .gestureStatus { showGestureStatus() }
@@ -90,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
             workspaces.displaysChanged()
             dragSnap.displaysChanged()
             overview.displaysChanged()
+            appExpose.displaysChanged()
             updateStatusTitle()
             // macOS moves windows between screens itself here, some while their app is too busy
             // to answer: read every frame again once things settle (after the 2 s display handling).
@@ -99,8 +107,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
             DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: item)
         }
         gestures.onNotice = { [unowned self] text in toast.show(text, seconds: 1.4) }
+        appExpose.onNotice = { [unowned self] text in toast.show(text, seconds: 1.4) }
+        appExpose.willOpen = { [unowned self] in if overview.isOpen { overview.close() } }
         autoFocus.parkedDisplay = { [unowned self] id in workspaces.homeDisplayID(of: id) }
-        autoFocus.suspended = { [unowned self] in overview.isOpen || switcher.isOpen }
+        autoFocus.suspended = { [unowned self] in overview.isOpen || switcher.isOpen || appExpose.isOpen }
         workspaces.focus = { [unowned self] id, metric, start in
             guard let w = engine.windows[id], let app = engine.apps[w.pid] else { return }
             // Monarch is focusing it (⌥ N, swipe, overview, Dock reveal): it's the most recent
@@ -279,13 +289,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
         workspaces.names = config.workspaceLabels
         workspaces.followOnSend = config.followOnSend
         workspaces.minimizedOpen = config.minimizedOpen
+        appExpose.previews = config.appExposePreviews
         workspaces.rules = AppRules.usable(config.appRules)
         workspaces.scratchpadApp = config.scratchpadApp
         snap.gaps = config.gaps.clamped
         dragSnap.configure(enabled: config.dragToSnap && active, gaps: config.gaps.clamped)
         snap.isExcluded = { [workspaces] pid in workspaces.isIgnored(pid: pid) }
         workspaces.setActive(active)
-        if !active { overview.close() }
+        if !active { overview.close(); appExpose.close() }
         gestures.configure(config.gestures ?? GestureConfig(), active: active)
         updateStatusTitle()
     }

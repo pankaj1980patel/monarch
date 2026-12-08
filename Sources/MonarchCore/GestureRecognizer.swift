@@ -5,6 +5,10 @@ public struct GestureConfig: Codable, Sendable, Equatable {
     /// Four-finger workspace switch: `swipe` acts as soon as the distance is reached,
     /// `lift` when the fingers come up. (Three-finger gestures always decide on lift.)
     public var trigger: Trigger = .swipe
+    /// What the three-finger swipe ↓ opens: `monarch` = Monarch's own App Exposé (every window
+    /// of the focused app, on every workspace), `dock` = macOS's App Exposé.
+    public enum AppExpose: String, Codable, Sendable, CaseIterable { case monarch, dock }
+    public var appExpose: AppExpose = .monarch
     /// Distance (fraction of the trackpad) a three / four finger swipe must travel to count.
     public var threeFinger = 0.07
     public var fourFinger = 0.10
@@ -89,6 +93,7 @@ public struct GestureConfig: Codable, Sendable, Equatable {
         let d = GestureConfig()
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? d.enabled
         trigger = try c.decodeIfPresent(Trigger.self, forKey: .trigger) ?? d.trigger
+        appExpose = try c.decodeIfPresent(AppExpose.self, forKey: .appExpose) ?? d.appExpose
         threeFinger = try c.decodeIfPresent(Double.self, forKey: .threeFinger) ?? d.threeFinger
         fourFinger = try c.decodeIfPresent(Double.self, forKey: .fourFinger) ?? d.fourFinger
         ratio = try c.decodeIfPresent(Double.self, forKey: .ratio) ?? d.ratio
