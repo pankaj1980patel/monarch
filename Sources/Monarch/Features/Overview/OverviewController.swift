@@ -465,6 +465,9 @@ final class OverviewController {
             else { close() }
             return true
         }
+        if let q = AppExposeModel.editSearch(query, keyCode: code, command: mods == [.command], option: mods == [.option]) {
+            search(q); return true                                                                // ⌘⌫ clear, ⌥⌫ word
+        }
         if mods == [.command], !e.modifierFlags.contains(.shift), [13, 46, 12].contains(code) {   // ⌘W ⌘M ⌘Q
             guard let id = keyboardWindow() else { NSSound.beep(); return true }
             switch code {
