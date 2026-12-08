@@ -38,6 +38,9 @@ final class OverviewController {
     /// and workspace, while the overview is open. 0 = from its first window.
     private var scroll: [String: Int] = [:]
     private var wheelRemainder: CGFloat = 0
+    /// What's typed: only windows whose app, title or workspace match stay on the cards and
+    /// in the bottom panel. Cleared when the overview closes.
+    private var query = ""
     private var panels: [UInt32: OverviewPanel] = [:]     // reused per display id
     private(set) var isOpen = false
 
@@ -88,6 +91,7 @@ final class OverviewController {
         grabbed = nil
         dropTarget = nil
         keepWindow = nil                          // a selection kept from the last open isn't this one's
+        query = ""
         othersPage = 0
         stripSel = nil
         rebuild(initialSelection: true)
@@ -110,6 +114,7 @@ final class OverviewController {
         grabbed = nil
         scroll = [:]
         wheelRemainder = 0
+        query = ""
         refreshWork?.cancel()
         for s in screens { s.panel.hide() }
     }
@@ -221,7 +226,7 @@ final class OverviewController {
         // but they're still that workspace's (full-screen windows go on their own workspace's card).
         lazy var everySpace = WorkspaceManager.Live(WindowList.everySpace())
         var built: [Screen] = []
-        let allCards = list.map { d -> [OverviewModel.Card] in
+        let unfiltered = list.map { d -> [OverviewModel.Card] in
             // Minimized windows are in the bottom panel (with the workspace they're from), not on cards.
             let parked = state.hidden.compactMap { k, e -> (id: UInt32, ws: Int, z: Int)? in
                 guard e.scr == d.uuid, let id = UInt32(k), let w = engine.windows[id], !w.isMinimized else { return nil }
@@ -237,11 +242,17 @@ final class OverviewController {
         }
         // Every other window goes in the strip along the bottom of the mouse's display, so no
         // window is missing from the overview.
-        let onCards = Set(allCards.joined().flatMap(\.windows))
+        // (From every card's windows, before the search, so a window that doesn't match isn't
+        // moved to the strip instead.)
+        let onCards = Set(unfiltered.joined().flatMap(\.windows))
         let mouse = AutoFocusManager.cursor()
         othersScreen = list.firstIndex { $0.frame.contains(mouse) } ?? 0
         othersSize = list.indices.contains(othersScreen) ? list[othersScreen].frame.size : .zero
         others = otherWindows(excluding: onCards, live: live, connected: Set(list.map(\.uuid)))
+        let allCards = query.isEmpty ? unfiltered : unfiltered.map { cards in
+            cards.map { card in card.keeping { self.matches($0, workspace: card.workspace) } }
+        }
+        if !query.isEmpty { others = others.filter { matches($0.id, workspace: nil, extra: $0.reason) } }
         if let i = stripSel { stripSel = others.isEmpty ? nil : min(i, others.count - 1) }
         for (di, d) in list.enumerated() {
             let cards = allCards[di]
@@ -306,7 +317,7 @@ final class OverviewController {
             let carrying = grabbed != nil && selection.row > 0
             sel = .init(card: selection.card, row: selection.row, carrying: carrying)
         }
-        var content = OverviewContent(name: s.display.name, cards: cards, layout: s.layout, selection: sel, version: contentVersion)
+        var content = OverviewContent(name: s.display.name, query: query, cards: cards, layout: s.layout, selection: sel, version: contentVersion)
         if i == othersScreen, let l = othersLayout() {
             content.othersLayout = l
             content.othersTotal = others.count
@@ -449,7 +460,9 @@ final class OverviewController {
             return false
         }
         if code == 53 {                                                                       // Esc
-            if grabbed != nil { grabbed = nil; redrawSelection() } else { close() }
+            if grabbed != nil { grabbed = nil; redrawSelection() }
+            else if !query.isEmpty { search("") }                                            // clear the search first
+            else { close() }
             return true
         }
         if mods == [.command], !e.modifierFlags.contains(.shift), [13, 46, 12].contains(code) {   // ⌘W ⌘M ⌘Q
@@ -462,6 +475,7 @@ final class OverviewController {
             return true
         }
         guard mods.isEmpty else { return false }
+        if searchKey(e) { return true }
         if stripSel != nil { stripKey(e); return true }
         let shift = e.modifierFlags.contains(.shift)
         let held = grabbed != nil
@@ -508,6 +522,61 @@ final class OverviewController {
             return true
         }
         return true
+    }
+
+    /// Typing searches: letters and symbols add to the search, ⌫ removes one, and while
+    /// searching Space types a space. Digits keep switching / sending. True if it was search.
+    private func searchKey(_ e: NSEvent) -> Bool {
+        let code = Int(e.keyCode)
+        if code == 51 { if !query.isEmpty { search(String(query.dropLast())) }; return true }   // ⌫
+        if code == 49 {                                                                       // Space
+            guard !query.isEmpty, grabbed == nil else { return false }
+            if !e.isARepeat { search(query + " ") }
+            return true
+        }
+        guard grabbed == nil, OverviewModel.workspace(forKeyCode: code) == nil,
+              let typed = e.characters, !typed.isEmpty,
+              typed.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && $0.value < 0xF700 && $0 != " " })
+        else { return false }
+        search(query + typed)
+        return true
+    }
+
+    /// Shows only the matching windows and selects the first one (on a card, else in the panel).
+    private func search(_ q: String) {
+        guard q != query else { return }
+        query = q
+        stripSel = nil
+        othersPage = 0
+        scroll = [:]
+        rebuild(initialSelection: false)
+        if let first = firstMatch() { selection = first }
+        else if !others.isEmpty { selectStrip(0); return }
+        else if !isValid(selection) { selection = defaultSelection() }
+        redrawSelection()
+    }
+
+    /// The first window on a card: the mouse's display first, then the others.
+    private func firstMatch() -> OverviewModel.Selection? {
+        let mouse = AutoFocusManager.cursor()
+        let order = screens.indices.sorted { a, b in
+            screens[a].display.frame.contains(mouse) && !screens[b].display.frame.contains(mouse)
+        }
+        for si in order {
+            if let ci = screens[si].cards.indices.first(where: { !screens[si].cards[$0].windows.isEmpty && screens[si].shownRows[$0] > 0 }) {
+                return .init(screen: si, card: ci, row: 1)
+            }
+        }
+        return nil
+    }
+
+    /// Whether window `id` matches the search: its app, title, its workspace's number and name,
+    /// and `extra` (why it's in the bottom panel).
+    private func matches(_ id: CGWindowID, workspace n: Int?, extra: String = "") -> Bool {
+        guard let w = engine.windows[id] else { return false }
+        var fields = [engine.apps[w.pid]?.name ?? "", w.title, extra]
+        if let n { fields += ["workspace \(n)", workspaces.names[n] ?? ""] }
+        return AppExposeModel.matches(query, fields)
     }
 
     /// The window the keyboard selection is on: a row of a card, or a tile of the bottom panel.
@@ -750,6 +819,8 @@ struct OverviewContent {
     /// A window in the bottom strip and why it's on no card ("minimized", "app hidden", ...).
     struct Other { let row: Row; let reason: String }
     let name: String
+    /// The search typed so far ("" = none).
+    var query = ""
     let cards: [CardContent]
     let layout: OverviewModel.Layout
     let selection: SelectionMark?
@@ -1028,9 +1099,9 @@ private final class OverviewView: NSView {
 
         // Header: display name + hint, rendered when the name or width changes.
         let hRect = CGRect(x: 44, y: 34, width: max(0, bounds.width - 88), height: 34)
-        let hKey = "\(c.name)|\(Int(hRect.width))|\(scale)"
+        let hKey = "\(c.name)|\(c.query)|\(Int(hRect.width))|\(scale)"
         if header.superlayer == nil { root.addSublayer(header) }
-        if hKey != headerKey, let img = Self.renderHeader(c.name, size: hRect.size, scale: scale) {
+        if hKey != headerKey, let img = Self.renderHeader(c.name, query: c.query, size: hRect.size, scale: scale) {
             header.contents = img
             header.contentsScale = scale
             headerKey = hKey
@@ -1184,12 +1255,20 @@ private final class OverviewView: NSView {
         return ctx.makeImage()
     }
 
-    fileprivate static func renderHeader(_ name: String, size: CGSize, scale: CGFloat) -> CGImage? {
+    fileprivate static func renderHeader(_ name: String, query: String = "", size: CGSize, scale: CGFloat) -> CGImage? {
         render(size: size, scale: scale) {
             let header = NSMutableAttributedString(string: name + "   ", attributes: [
                 .font: NSFont.systemFont(ofSize: 22, weight: .bold), .foregroundColor: NSColor.white])
-            header.append(NSAttributedString(string: "click / ↩ go · drag, hold Space + arrows, or ⇧ 1…0, to move · ⌘W close · ⌘M minimize · ⌘Q quit app · Esc close", attributes: [
-                .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor(white: 1, alpha: 0.55)]))
+            if query.isEmpty {
+                header.append(NSAttributedString(string: "type to search · click / ↩ go · drag, hold Space + arrows, or ⇧ 1…0, to move · ⌘W close · ⌘M minimize · ⌘Q quit app · Esc close", attributes: [
+                    .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor(white: 1, alpha: 0.55)]))
+            } else {
+                header.append(NSAttributedString(string: "⌕ " + query + "▏", attributes: [
+                    .font: NSFont.systemFont(ofSize: 17, weight: .semibold),
+                    .foregroundColor: NSColor(red: 0.40, green: 0.64, blue: 1.00, alpha: 1)]))
+                header.append(NSAttributedString(string: "    ↩ go · ⌫ edit · Esc clear search", attributes: [
+                    .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor(white: 1, alpha: 0.55)]))
+            }
             header.draw(with: NSRect(origin: .zero, size: size), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         }
     }
