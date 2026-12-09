@@ -1106,7 +1106,7 @@ struct ActionRegressionTests {
             soft(!a.defaultShortcut.isEmpty && a.defaultShortcut == a.defaultShortcut.lowercased())
         }
         soft(Shortcut(Action.switcherNext.defaultShortcut)?.description == "⌘ ⇥")
-        soft(Shortcut(Action.switcherWorkspacePrevious.defaultShortcut)?.description == "⇧⌘ `")
+        soft(Action.switcherWorkspacePrevious.defaultShortcut.isEmpty)   // ⌘` is left to macOS
         soft(Shortcut(Action.snapLeft.defaultShortcut)?.description == "⌥ K")
         soft(Shortcut(Action.toggleOverview.defaultShortcut)?.description == "⌥⌘ Space")
         soft(Shortcut(Action.showHelp.defaultShortcut)?.description == "⌥⇧ /")
@@ -1190,7 +1190,7 @@ struct ConfigRegressionTests {
         expect(r.errors.isEmpty)
         expect(!r.bindings.contains { $0.0 == .snapLeft })
         expect(r.bindings.first { $0.0 == .snapRight }?.1 == Shortcut("ctrl+cmd+right"))
-        expect(r.bindings.count == Action.allCases.count - 23)           // and 22 actions have no default
+        expect(r.bindings.count == Action.allCases.count - 25)           // and 24 actions have no default
         // An action whose key was removed from the dictionary falls back to its default.
         var m = AppConfiguration()
         m.bindings.removeValue(forKey: "snap.left")
@@ -1211,7 +1211,7 @@ struct ConfigRegressionTests {
         expect(r.errors.count == 3)
         // Bad entries are skipped, the rest still resolve.
         expect(!r.bindings.contains { $0.0 == .snapLeft || $0.0 == .snapTop })
-        expect(r.bindings.count == Action.allCases.count - 24)           // and 22 actions have no default
+        expect(r.bindings.count == Action.allCases.count - 26)           // and 24 actions have no default
     }
 
     func testGesturesDecoding() throws {

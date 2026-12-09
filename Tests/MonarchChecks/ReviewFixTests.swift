@@ -79,9 +79,10 @@ struct SystemShortcutTests {
         expect(SystemShortcuts.owned(by: []).isEmpty)
     }
 
-    func testDefaultBindingsOwnAllThree() {
+    /// ⌘Tab and ⌘⇧Tab are Monarch's by default; ⌘` stays macOS's (next window of the same app).
+    func testDefaultBindingsOwnTabButNotGrave() {
         let shortcuts = AppConfiguration().resolvedBindings().bindings.map(\.1)
-        expect(SystemShortcuts.owned(by: shortcuts) == [1, 2, 6])
+        expect(SystemShortcuts.owned(by: shortcuts) == [1, 2])
     }
 }
 
