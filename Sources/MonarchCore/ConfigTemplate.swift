@@ -196,7 +196,8 @@ public enum ConfigTemplate {
         else { items.append(.field(key: "gestures", value: raw(gestureDefaults), active: false, note: nil)) }
 
         // "appRules"
-        docs(["Where new windows of an app go, or that Monarch leaves it alone. One { } per app:",
+        docs(["Where new windows of an app go, or that Monarch leaves it alone. One { } per app.",
+              "Auto-arrange (workspace.autoArrange) puts the app on its \"workspace\" too, and the rest by kind.",
               "\"app\": bundle id   \"workspace\": 1 … 10   \"ignore\": true (never moved, on every workspace)",
               "\"display\": \"main\" | \"builtin\" | \"external\" | \"left\" | \"right\" | a number | a display's name"])
         let rules = object["appRules"] as? [[String: Any]] ?? []

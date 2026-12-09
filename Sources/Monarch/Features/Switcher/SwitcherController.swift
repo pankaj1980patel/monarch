@@ -40,6 +40,8 @@ final class SwitcherController {
     /// Watches ⌘ while the panel is open. The flags monitor misses its release during Secure
     /// Input (a password field has the keyboard): the panel then stayed open and swallowed ⌘-keys.
     private var commandWatch: Timer?
+    /// The modifiers held while open (see `SwitcherHold`): ⌘ for ⌘Tab, ⌥ for a ⌥Tab binding.
+    private var hold: UInt32 = Shortcut.cmd
 
     init(engine: WindowEngine, displays: DisplayManager, autoFocus: AutoFocusManager,
          hotkeys: HotkeyManager, workspaces: WorkspaceManager, perf: PerformanceMonitor) {
@@ -64,7 +66,8 @@ final class SwitcherController {
         let workspaceOnly = action == .switcherWorkspaceNext || action == .switcherWorkspacePrevious
 
         // ⌘ was released but we missed it: pick, then treat this press as a fresh open.
-        if list != nil && !Self.commandDown() { finish(commit: true) }
+        if list != nil && !holdDown() { finish(commit: true) }
+        if list == nil { hold = SwitcherHold.modifiers(of: hotkeys.registrations[action]?.shortcut) }
         if let list {
             index = SwitcherLogic.move(index, by: step, count: list.count)
             panel.select(index)
@@ -112,7 +115,7 @@ final class SwitcherController {
 
         // Quick tap (⌘ already up): no tiles, no panel layout, no temporary hotkeys, no
         // monitors. One list ordering and one focus call.
-        if !Self.commandDown() {
+        if !holdDown() {
             perf.record("10 ⌘Tab: key → list ready", since: eventTime)
             pick(ids[first], since: eventTime)
             return
@@ -133,7 +136,7 @@ final class SwitcherController {
 
         registerPanelKeys(editing: false)
         if let m = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged, handler: { [unowned self] e in
-            if !e.modifierFlags.contains(.command) { MainActor.assumeIsolated { finish(commit: true) } }
+            MainActor.assumeIsolated { if !holdDown() { finish(commit: true) } }
         }) { monitors.append(m) }
         if let m = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [unowned self] _ in
             // Clicks on the panel itself go to its view, so any click seen here is outside it.
@@ -142,7 +145,7 @@ final class SwitcherController {
 
         perf.record("10 ⌘Tab: key → list ready", since: eventTime)
         let watch = Timer(timeInterval: 0.04, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { if self?.list != nil, !Self.commandDown() { self?.finish(commit: true) } }
+            MainActor.assumeIsolated { if let self, self.list != nil, !self.holdDown() { self.finish(commit: true) } }
         }
         watch.tolerance = 0.02
         RunLoop.main.add(watch, forMode: .common)
@@ -151,7 +154,7 @@ final class SwitcherController {
         DispatchQueue.main.async { [weak self] in self?.engine.pruneDeadWindows() }
 
         // ⌘ already up (very quick tap): switch straight away, never flash the panel.
-        if !Self.commandDown() { finish(commit: true); return }
+        if !holdDown() { finish(commit: true); return }
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.list != nil else { return }
             self.panel.show()
@@ -173,7 +176,7 @@ final class SwitcherController {
         let t = SwitcherRepeat.timing(systemDelay: NSEvent.keyRepeatDelay, systemInterval: NSEvent.keyRepeatInterval)
         func schedule(after delay: Double) {
             let work = DispatchWorkItem { [weak self] in
-                guard let self, let list = self.list, Self.commandDown(),
+                guard let self, let list = self.list, self.holdDown(),
                       CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(key)) else { return }
                 self.index = SwitcherLogic.move(self.index, by: step, count: list.count)
                 self.panel.select(self.index)
@@ -260,20 +263,25 @@ final class SwitcherController {
         engine.apps[pid]?.name ?? NSRunningApplication(processIdentifier: pid)?.localizedName ?? "?"
     }
 
-    static func commandDown() -> Bool {
-        CGEventSource.flagsState(.combinedSessionState).contains(.maskCommand)
+    /// Every modifier the switcher holds is still down (live state, not the last event).
+    private func holdDown() -> Bool {
+        let f = CGEventSource.flagsState(.combinedSessionState)
+        return SwitcherHold.isDown(hold, cmd: f.contains(.maskCommand), option: f.contains(.maskAlternate),
+                                   control: f.contains(.maskControl))
     }
 
     /// The in-panel keys. `editing`: also ⌘W and ⌘Q (the panel is visible). Replaces the set.
     private func registerPanelKeys(editing: Bool) {
-        let (cmdLeft, cmdRight, cmdReturn, cmdEscape, cmdW, cmdQ) = Self.panelKeys
+        func key(_ k: String) -> Shortcut { Shortcut(SwitcherHold.panelKey(k, hold: hold))! }
+        let (cmdLeft, cmdRight, cmdReturn, cmdEscape) = (key("left"), key("right"), key("return"), key("escape"))
+        let (cmdW, cmdQ) = (Self.panelKeys.4, Self.panelKeys.5)
         var keys: [(Shortcut, () -> Void)] = [
             (cmdLeft, { [unowned self] in perform(.switcherPrevious, eventTime: PerformanceMonitor.now()) }),
             (cmdRight, { [unowned self] in perform(.switcherNext, eventTime: PerformanceMonitor.now()) }),
             (cmdReturn, { [unowned self] in finish(commit: true) }),
             (cmdEscape, { [unowned self] in finish(commit: false) }),
         ]
-        if editing {
+        if editing && hold == Shortcut.cmd {                     // ⌘W / ⌘Q only under ⌘ (⌥W, ⌥Q type characters)
             keys += [(cmdW, { [unowned self] in closeSelected() }), (cmdQ, { [unowned self] in quitSelected() })]
         }
         hotkeys.registerTemporary(keys)

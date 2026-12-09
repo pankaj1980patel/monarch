@@ -399,6 +399,7 @@ final class WorkspaceManager {
         else if action == .workspacePrevious { step(-1, eventTime: eventTime, via: via) }
         else if let n = action.sendAllWorkspace, let d = mouseDisplay() { sendAll(to: n, from: d, eventTime: eventTime) }
         else if let n = action.gatherAppWorkspace { gatherApp(to: n, eventTime: eventTime) }
+        else if action == .autoArrange, let d = mouseDisplay() { autoArrange(on: d, eventTime: eventTime) }
         else if action == .scratchpadToggle { scratchpadToggle(eventTime: eventTime) }
         else if action == .scratchpadSet { scratchpadSet() }
         else if action.isRestoreAll { restoreAll(); hud.toast("All windows back", on: mouseDisplay()) }
@@ -595,6 +596,89 @@ final class WorkspaceManager {
         }
         if plan.restore.isEmpty && plan.park.isEmpty { save() }          // only relabelled: nothing moves
         hud.flash(on: target, state: state, from: nil, target: n == active ? nil : n)
+    }
+
+    /// ⌥⇧ [: every app on `display` (showing, or parked on any of its workspaces) onto a
+    /// workspace of its own (app rules first, then by kind: see `AutoArrange`). The screen stays
+    /// on its workspace: windows that now belong to it come forward, the rest are parked.
+    /// Minimized windows, hidden apps, full-screen windows, the scratchpad and ignored apps stay.
+    func autoArrange(on display: Display, eventTime: Double) {
+        let live = Live(WindowList.onScreen())
+        let active = state.activeWorkspace(display.uuid)
+        let pad = state.scratchpad
+        let rank = Dictionary(live.order.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { a, _ in a })
+
+        // The display's windows, top-most first: showing ones in window-server order, then parked ones.
+        var located: [(id: UInt32, location: AppGather.Location, key: Int)] = []
+        for id in leaving(display, live) where id != pad && !moves.isParking(id) {
+            guard let w = engine.windows[id], !w.isFullScreen, let f = currentFrame(id, live) else { continue }
+            located.append((id, .shown(on: display, frame: f), rank[id] ?? 50_000))
+        }
+        for (k, e) in state.hidden where e.scr == display.uuid && !e.isAsleep && !e.isScratchpad {
+            guard let id = UInt32(k), id != pad, let w = engine.windows[id], !w.isMinimized,
+                  !moves.isParking(id), !isIgnored(id) else { continue }
+            located.append((id, .parked(e), 100_000 + e.ws * 1_000 + e.z))
+        }
+        located.sort { $0.key < $1.key }
+
+        var pids: [pid_t] = []
+        for l in located { if let p = engine.windows[l.id]?.pid, !pids.contains(p) { pids.append(p) } }
+        let apps = pids.map { p in
+            let b = bundleID(of: p)
+            return AutoArrange.App(pid: p, bundleID: b, lsCategory: b.flatMap(Self.appCategory))
+        }
+        let assigned = AutoArrange.assign(apps: apps, rules: rules, display: display, displays: displays.displays)
+
+        // One plan per target workspace, all applied together.
+        var parks: [(id: UInt32, entry: ParkedWindow)] = [], relabels: [(id: UInt32, entry: ParkedWindow)] = []
+        var restores: [(CGWindowID, CGRect)] = []
+        var targets: [Int: Int] = [:]                                   // workspace -> windows parked onto it
+        for n in Set(assigned.values.map(\.workspace)).sorted() {
+            let ws = located.filter { l in engine.windows[l.id].map { assigned[$0.pid]?.workspace == n } ?? false }
+            guard let first = ws.first else { continue }
+            let focus = ws.first { $0.id == engine.focusedID }?.id ?? first.id
+            let plan = AppGather.plan(windows: ws.map { ($0.id, $0.location) }, focused: focus,
+                                      target: display, workspace: n, active: active)
+            parks += plan.park; relabels += plan.relabel; restores += plan.restore.map { ($0.id, $0.frame) }
+            if plan.parkedOnN > 0 { targets[n] = plan.parkedOnN }
+        }
+        let summary = pids.compactMap { p -> String? in
+            guard let a = assigned[p] else { return nil }
+            let why: String = if case let .group(g) = a.reason { g.label } else { "rule" }
+            return "\(engine.apps[p]?.name ?? "?")→\(a.workspace) (\(why))"
+        }.joined(separator: ", ")
+        let moved = parks.map(\.id) + relabels.map(\.id) + restores.map(\.0)
+        guard !moved.isEmpty else {
+            Log.info(.workspaces, "auto-arrange on \(display.name): already arranged: \(summary)")
+            hud.toast("Already arranged", on: display)
+            return
+        }
+        lastSwitch = PerformanceMonitor.now()
+        for (n, count) in targets { state.makeRoom(count, onTopOf: n, on: display.uuid) }
+        for (id, e) in relabels { state.hidden[String(id)] = e }
+        for (id, e) in parks { state.hidden[String(id)] = e }
+        var previous: [CGWindowID: ParkedWindow] = [:]
+        for (id, _) in restores { if let e = state.hidden.removeValue(forKey: String(id)) { previous[id] = e } }
+        let seq = ops.begin(displays: [display.uuid], windows: moved)
+        Log.info(.workspaces, "#\(seq) auto-arrange \(moved.count) window(s) on \(display.name): \(summary)")
+        run(seq: seq, parks: parks.map(\.id), home: display, restores: restores, previous: previous) { [weak self] in
+            guard let self else { return }
+            self.save()
+            if self.ops.isLatest(seq, on: display.uuid) { self.focusTopOrNothing(on: display, eventTime: eventTime) }
+            self.perf.record("13 workspace: auto-arrange total", since: eventTime)
+        }
+        if parks.isEmpty && restores.isEmpty { save() }                 // only relabelled: nothing moves
+        hud.toast("Arranged into workspaces", on: display)
+    }
+
+    /// An app's LSApplicationCategoryType, read once per bundle id.
+    private static var categories: [String: String?] = [:]
+    private static func appCategory(_ bundleID: String) -> String? {
+        if let c = categories[bundleID] { return c }
+        let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+        let c = url.flatMap { Bundle(url: $0)?.infoDictionary?["LSApplicationCategoryType"] as? String }
+        categories[bundleID] = c
+        return c
     }
 
     /// Overview drag: put window `id` on workspace `n` of `target` (visible if `n` is active there).
