@@ -230,8 +230,9 @@ public enum Action: String, CaseIterable, Sendable, Codable {
         case .gestureStatus: "ctrl+alt+shift+g"
         case .switcherNext: "cmd+tab"
         case .switcherPrevious: "cmd+shift+tab"
-        case .switcherWorkspaceNext: "cmd+`"
-        case .switcherWorkspacePrevious: "cmd+shift+`"
+        // Unbound: ⌘` stays macOS's own (next window of the same app).
+        case .switcherWorkspaceNext: ""
+        case .switcherWorkspacePrevious: ""
         case .arrangeAll: "ctrl+alt+cmd+0"
         case .arrange1, .arrange2, .arrange3, .arrange4, .arrange5,
              .arrange6, .arrange7, .arrange8, .arrange9:

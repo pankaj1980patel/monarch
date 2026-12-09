@@ -113,7 +113,8 @@ struct ShortcutTests {
     }
 
     static let unbound: [Action] = [.center, .leftThird, .rightThird, .leftTwoThirds, .rightTwoThirds,
-                                    .restoreAllWindowsAlt, .openTerminal, .newTerminalWindow]
+                                    .restoreAllWindowsAlt, .openTerminal, .newTerminalWindow,
+                                    .switcherWorkspaceNext, .switcherWorkspacePrevious]
 
     func rejectsBadInput() {
         expect(Shortcut("ctrl+alt") == nil)
@@ -124,10 +125,11 @@ struct ShortcutTests {
     func everyDefaultParsesAndIsUnique() {
         let parsed = Action.allCases.compactMap { Shortcut($0.defaultShortcut) }
         // No default key: moveFollow, nudge, center and the explicit thirds (⌥ S and the ⌥ W/A/D/X
-        // cycles reach them), the second restore key, and the terminal (iTerm has its own hotkey).
+        // cycles reach them), the second restore key, the terminal (iTerm has its own hotkey), and the
+        // this-workspace switcher (⌘` stays macOS's).
         expect(Set(Action.allCases.filter { $0.defaultShortcut.isEmpty })
                == Set(Self.unbound + Action.allCases.filter { $0.moveFollowWorkspace != nil || $0.nudgeDirection != nil }))
-        expect(parsed.count == Action.allCases.count - 22)
+        expect(parsed.count == Action.allCases.count - 24)
         expect(Set(parsed).count == parsed.count)
     }
 }
@@ -140,7 +142,7 @@ struct ConfigurationTests {
         expect(errors.isEmpty)
         expect(b.first { $0.0 == .snapLeft }?.1 == Shortcut("ctrl+cmd+left"))
         expect(!b.contains { $0.0 == .center })                    // "" disables
-        expect(b.count == Action.allCases.count - 22)               // 22 actions have no default (center among them)
+        expect(b.count == Action.allCases.count - 24)               // 24 actions have no default (center among them)
         expect(c.axTimeout == 0.25 && c.snappingEnabled)
     }
 
@@ -777,7 +779,7 @@ run("LaunchValidationTests.testOutOfRangeValuesFallBackToDefaults") { LaunchVali
 run("DisplayArrangementTests.testBlinkBackToTheSameSetupDoesNothing") { DisplayArrangementTests().testBlinkBackToTheSameSetupDoesNothing() }
 run("DisplayArrangementTests.testARealChangeRestoresOnce") { DisplayArrangementTests().testARealChangeRestoresOnce() }
 run("SystemShortcutTests.testOnlyOwnedShortcutsAreTurnedOff") { SystemShortcutTests().testOnlyOwnedShortcutsAreTurnedOff() }
-run("SystemShortcutTests.testDefaultBindingsOwnAllThree") { SystemShortcutTests().testDefaultBindingsOwnAllThree() }
+run("SystemShortcutTests.testDefaultBindingsOwnTabButNotGrave") { SystemShortcutTests().testDefaultBindingsOwnTabButNotGrave() }
 run("BootSessionTests.testEntriesFromAnEarlierBootAreDropped") { BootSessionTests().testEntriesFromAnEarlierBootAreDropped() }
 run("BootSessionTests.testSameBootKeepsEverything") { BootSessionTests().testSameBootKeepsEverything() }
 run("BootSessionTests.testFilesWithoutABootAreKeptAndStamped") { try BootSessionTests().testFilesWithoutABootAreKeptAndStamped() }

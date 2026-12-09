@@ -5,7 +5,7 @@ import MonarchCore
 ///
 /// - ⌘Tab: every window on both screens and all workspaces, most recently used first.
 ///   A quick tap toggles between the last two windows without showing the panel.
-/// - ⌘`: only the current workspace of the screen under the mouse.
+/// - switcher.workspaceNext (unbound by default; ⌘` stays macOS's): only the current workspace of the screen under the mouse.
 /// - While ⌘ is held: Tab / ⇧Tab and ← / → move (holding Tab keeps moving), ↩ picks,
 ///   ⎋ cancels, hover selects, click picks, click outside cancels. Releasing ⌘ picks.
 /// - Only the picked window comes forward. A window on a hidden workspace first has its
