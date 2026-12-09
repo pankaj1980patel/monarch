@@ -628,7 +628,7 @@ final class WorkspaceManager {
         for (k, e) in state.hidden where e.scr == display.uuid && !e.isAsleep && !e.isScratchpad {
             // Asleep covers minimized windows and windows of hidden apps (⌘H).
             guard let id = UInt32(k), id != pad, let w = engine.windows[id], !isAsleep(w), !w.isFullScreen,
-                  !moves.isParking(id), !isIgnored(id) else { continue }
+                  !moves.isParking(id), !isIgnored(id), state.pin(of: id) != .global else { continue }
             located.append((id, .parked(e), 100_000 + e.ws * 1_000 + e.z))
         }
         located.sort { $0.key < $1.key }
@@ -696,6 +696,8 @@ final class WorkspaceManager {
     /// Overview drag: put window `id` on workspace `n` of `target` (visible if `n` is active there).
     func place(_ id: CGWindowID, on target: Display, workspace n: Int, then done: (() -> Void)? = nil) {
         guard let w = engine.windows[id], !isIgnored(id) else { return }
+        // Dropped on one workspace: no longer on every one (as sending it there does).
+        if state.pin(of: id) == .global { state.setPin(id, .workspace); syncPins() }
         // In full screen it can't be moved or parked: it just belongs to workspace `n` now.
         if w.isFullScreen, let fs = state.fullScreenOwner(id) {
             state.fullScreen?[String(id)] = FullScreenWindow(ws: n, scr: fs.scr)
@@ -757,7 +759,7 @@ final class WorkspaceManager {
     /// The live copies that keep pinned windows above the others (see `PinOverlays`).
     private lazy var overlays: PinOverlays = {
         let o = PinOverlays(engine: engine)
-        o.isShowing = { [unowned self] id in pinShowing(id) }
+        o.isShowing = { [unowned self] id, f in pinShowing(id, frame: f) }
         o.onClick = { [unowned self] id in focus?(id, "12 workspace: pin copy → focused", PerformanceMonitor.now()) }
         o.onMenu = { [unowned self] id, p in pinMenu?(id, p) }
         return o
@@ -770,9 +772,9 @@ final class WorkspaceManager {
 
     /// A pinned window shows where it belongs: on screen, not parked (its workspace left),
     /// minimized, of a hidden app or in full screen.
-    private func pinShowing(_ id: CGWindowID) -> Bool {
-        guard isActive, let w = engine.windows[id], !state.isParked(id), !moves.isParking(id), !isAsleep(w), !w.isFullScreen,
-              let f = WindowList.frame(of: id) else { return false }
+    private func pinShowing(_ id: CGWindowID, frame f: CGRect) -> Bool {
+        guard isActive, let w = engine.windows[id], !state.isParked(id), !moves.isParking(id), !isAsleep(w), !w.isFullScreen
+        else { return false }
         return !isOffScreen(f)
     }
 

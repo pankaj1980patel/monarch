@@ -18,8 +18,9 @@ final class PinOverlays {
     private var overlays: [CGWindowID: PinOverlay] = [:]
     private var timer: Timer?
     private var activation: NSObjectProtocol?
-    /// The window is showing where it belongs: not parked, minimized, hidden or off screen.
-    var isShowing: (CGWindowID) -> Bool = { _ in false }
+    /// The window, at this frame (AX, top-left), is showing where it belongs: not parked,
+    /// minimized, hidden or off screen.
+    var isShowing: (CGWindowID, CGRect) -> Bool = { _, _ in false }
     /// The copy was clicked, or the mouse rested on it: bring the real window forward.
     var onClick: ((CGWindowID) -> Void)?
     /// The copy was right-clicked (screen point, Cocoa coordinates): the pin menu.
@@ -62,7 +63,7 @@ final class PinOverlays {
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let allowed = WindowPreviews.allowed
         for (id, o) in overlays {
-            if allowed, o.pid != front, isShowing(id), let f = WindowList.frame(of: id) { o.show(over: f) }
+            if allowed, o.pid != front, let f = WindowList.frame(of: id), isShowing(id, f) { o.show(over: f) }
             else { o.hide() }
         }
     }
@@ -199,6 +200,12 @@ final class PinStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
     private var stream: SCStream?
     private var stopped = false
     private var scale: CGFloat = 2
+    /// The latest size asked for, and the one the stream was last configured with. Updates
+    /// run one at a time until they match, so neither a resize while the stream is starting
+    /// nor two quick resizes can leave the copy at an older size.
+    private var size: CGSize = .zero
+    private var applied: CGSize = .zero
+    private var updating = false
 
     init(id: CGWindowID, deliver: @escaping @Sendable (Frame) -> Void) {
         self.id = id
@@ -206,6 +213,7 @@ final class PinStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
     }
 
     func start(size: CGSize) {
+        lock.withLock { self.size = size }
         Task.detached(priority: .userInitiated) { [self] in
             guard let all = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false),
                   let window = all.windows.first(where: { $0.windowID == self.id }) else {
@@ -221,16 +229,37 @@ final class PinStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
                 guard !self.stopped else { return false }
                 self.stream = s
                 self.scale = scale
+                self.applied = size
+                self.updating = true
                 return true
             }
             guard go else { return }
+            await self.applySize()
             do { try await s.startCapture() } catch { Log.error(.workspaces, "pin \(self.id): capture didn't start: \(error)") }
         }
     }
 
     func resize(_ size: CGSize) {
-        let (s, scale) = lock.withLock { (stream, self.scale) }
-        s?.updateConfiguration(Self.configuration(size, scale)) { _ in }
+        let go = lock.withLock { () -> Bool in
+            self.size = size
+            guard stream != nil, !updating else { return false }    // the running update picks it up
+            updating = true
+            return true
+        }
+        if go { Task.detached(priority: .userInitiated) { [self] in await self.applySize() } }
+    }
+
+    /// Brings the stream to the latest size, one update at a time. Called with `updating` set.
+    private func applySize() async {
+        while true {
+            let next = lock.withLock { () -> (SCStream, CGSize, CGFloat)? in
+                guard let s = stream, !stopped, size != applied else { updating = false; return nil }
+                applied = size
+                return (s, size, scale)
+            }
+            guard let (s, size, scale) = next else { return }
+            try? await s.updateConfiguration(Self.configuration(size, scale))
+        }
     }
 
     func stop() {

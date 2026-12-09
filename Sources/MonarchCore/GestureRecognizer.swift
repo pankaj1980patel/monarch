@@ -110,7 +110,11 @@ public struct GestureConfig: Codable, Sendable, Equatable {
         thumbAreaWidth = try c.decodeIfPresent(Double.self, forKey: .thumbAreaWidth) ?? d.thumbAreaWidth
         blockScroll = try c.decodeIfPresent(Bool.self, forKey: .blockScroll) ?? d.blockScroll
         thumbCorner = try c.decodeIfPresent(Double.self, forKey: .thumbCorner) ?? d.thumbCorner
-        thumbCorners = ((try? c.decodeIfPresent([String].self, forKey: .thumbCorners)) ?? nil).map { $0.compactMap(Corner.init(rawValue:)) }
+        // Misspelled corners are dropped; if every one was misspelled, thumbArea decides (left
+        // empty, thumb rejection would be off). An empty list written as such stays empty.
+        let corners = (try? c.decodeIfPresent([String].self, forKey: .thumbCorners)) ?? nil
+        let known = corners?.compactMap(Corner.init(rawValue:))
+        thumbCorners = known?.isEmpty == true && corners?.isEmpty == false ? nil : known
     }
 
     public func threshold(fingers: Int) -> Double { fingers == 3 ? threeFinger : fourFinger }
