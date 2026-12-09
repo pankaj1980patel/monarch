@@ -386,7 +386,7 @@ final class AppExposeController {
         default:
             // 1–9: the card with that number.
             if let n = OverviewModel.workspace(forKeyCode: code), n >= 1, n <= 9,
-               !AppExposeModel.digitTypes(query: query, shift: e.modifierFlags.contains(.shift)) {
+               !AppExposeModel.digitTypes(query: query, shift: false) {     // ⇧ has no meaning of its own here: ⇧3 types #
                 if n - 1 < items.count { pick(n - 1) } else { NSSound.beep() }
                 return true
             }
@@ -418,7 +418,9 @@ final class AppExposeController {
     private func switchApp(step: Int) {
         guard let next = AppExposeModel.app(after: pid, step: step, in: appOrder()) else { NSSound.beep(); return }
         let ids = windows(of: next)
-        guard !ids.isEmpty else { return }
+        guard !ids.isEmpty, let d = display else { return }
+        // Too many to show: stay on this app (with the notice) rather than closing.
+        guard fits(ids, on: d, screens: displays.displays) else { NSSound.beep(); onNotice?(Self.tooMany(appName(next))); return }
         pid = next
         query = ""
         load(ids, keep: nil, retake: true)   // its saved pictures may be from an earlier open

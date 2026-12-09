@@ -209,6 +209,10 @@ struct ThumbAreaTests {
         // A typo falls back to the default word, keeping the other settings (and the rest of the file).
         let typo = try JSONDecoder().decode(GestureConfig.self, from: Data(#"{"thumbArea": "middle", "appExpose": "Monarch", "trigger": "lift", "thumbCorners": ["topLeft", "top"]}"#.utf8))
         expect(typo.thumbArea == .left && typo.appExpose == .monarch && typo.trigger == .lift && typo.thumbCorners == [.topLeft])
+        let allTypos = try JSONDecoder().decode(GestureConfig.self, from: Data(#"{"thumbCorners": ["top", "bottom"]}"#.utf8))
+        expect(allTypos.thumbCorners == nil)                                 // falls back to thumbArea
+        let empty = try JSONDecoder().decode(GestureConfig.self, from: Data(#"{"thumbCorners": []}"#.utf8))
+        expect(empty.thumbCorners == [])                                     // written empty: stays empty
     }
 }
 

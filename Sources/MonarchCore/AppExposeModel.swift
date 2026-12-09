@@ -42,8 +42,9 @@ public enum AppExposeModel {
     }
 
     /// A digit key types into the search (to find "workspace 2") once something has been typed
-    /// there and ⇧ isn't held; otherwise it keeps its own meaning (show a workspace, pick a card,
-    /// ⇧: send the selected window).
+    /// there and ⇧ isn't held; otherwise it keeps its own meaning (overview: show a workspace,
+    /// ⇧ sends the selected window there; App Exposé: pick that card, with or without ⇧ —
+    /// there ⇧ means nothing of its own, so App Exposé passes `shift: false` and ⇧3 types #).
     public static func digitTypes(query: String, shift: Bool) -> Bool { !query.isEmpty && !shift }
 
     /// Text typed into the search: added to it, or in place of it when it's all selected (⌘A).
