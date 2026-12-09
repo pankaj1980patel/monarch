@@ -7,7 +7,8 @@ import ScreenCaptureKit
 /// (approach from WindowPin, public domain): Monarch shows a live copy of the window in a
 /// floating panel of its own, exactly over it. The copy shows while another app is in front;
 /// once the pinned window's app is in front, the real window is used and the copy steps aside.
-/// Clicking the copy brings the real window forward. Keys always stay with the app in front.
+/// Resting the mouse on the copy, or clicking it, brings the real window forward. Keys always
+/// stay with the app in front.
 ///
 /// The copy is a ScreenCaptureKit stream (Screen Recording permission): frames come only when
 /// the window's content changes, and the stream runs only while the copy shows.
@@ -19,7 +20,7 @@ final class PinOverlays {
     private var activation: NSObjectProtocol?
     /// The window is showing where it belongs: not parked, minimized, hidden or off screen.
     var isShowing: (CGWindowID) -> Bool = { _ in false }
-    /// The copy was clicked: bring the real window forward.
+    /// The copy was clicked, or the mouse rested on it: bring the real window forward.
     var onClick: ((CGWindowID) -> Void)?
     /// The copy was right-clicked (screen point, Cocoa coordinates): the pin menu.
     var onMenu: ((CGWindowID, NSPoint) -> Void)?
@@ -83,6 +84,12 @@ final class PinOverlay: NSPanel {
     private(set) var axFrame: CGRect = .zero
     /// Keeps the pixel buffer whose surface is on screen, so it isn't reused under the layer.
     private var shownBuffer: CVPixelBuffer?
+    /// When the copy last came on screen, and the pending hover focus.
+    private var shownAt: TimeInterval = 0
+    private var dwell: Timer?
+    /// How long the mouse rests on the copy before the real window is focused: passing over it
+    /// on the way somewhere else doesn't count.
+    private static let hoverDelay: TimeInterval = 0.2
 
     init(target: CGWindowID, pid: pid_t) {
         self.target = target
@@ -101,6 +108,8 @@ final class PinOverlay: NSPanel {
         view.layer = content
         view.wantsLayer = true
         view.autoresizingMask = [.width, .height]
+        view.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                            owner: self, userInfo: nil))
         contentView = view
     }
 
@@ -115,6 +124,7 @@ final class PinOverlay: NSPanel {
             stream?.resize(f.size)
         }
         guard !isVisible else { return }
+        shownAt = ProcessInfo.processInfo.systemUptime
         orderFrontRegardless()
         let s = PinStream(id: target) { [weak self] frame in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.draw(frame) } }
@@ -124,6 +134,7 @@ final class PinOverlay: NSPanel {
     }
 
     func hide() {
+        dwell?.invalidate(); dwell = nil
         guard isVisible else { return }
         orderOut(nil)                       // the last frame stays on the layer for next time
         stream?.stop()
@@ -151,6 +162,25 @@ final class PinOverlay: NSPanel {
     }
 
     override func rightMouseDown(with event: NSEvent) { onMenu?(target, NSEvent.mouseLocation) }
+
+    /// The mouse came onto the copy: once it rests there, the real window is focused.
+    /// Not when the copy itself appeared under a still mouse (e.g. ⌘Tab to another app while
+    /// the mouse sat there), and not while a button is held (dragging something across it).
+    override func mouseEntered(with event: NSEvent) {
+        dwell?.invalidate()
+        guard ProcessInfo.processInfo.systemUptime - shownAt > 0.3, NSEvent.pressedMouseButtons == 0 else { return }
+        dwell = Timer.scheduledTimer(withTimeInterval: Self.hoverDelay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isVisible, NSEvent.pressedMouseButtons == 0,
+                      self.frame.contains(NSEvent.mouseLocation) else { return }
+                self.dwell = nil
+                self.hide()
+                self.onClick?(self.target)
+            }
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) { dwell?.invalidate(); dwell = nil }
 }
 
 /// Takes the first click even though Monarch isn't the active app.

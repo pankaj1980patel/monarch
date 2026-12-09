@@ -143,7 +143,7 @@ macOS binds "Switch to Desktop 1–9" to ⌥ 1–9 on some Macs. Monarch's works
 | ⌥⇧ \` | Make the focused window the scratchpad window (again on it to clear). With `scratchpadApp` set, that app's first window is used until one is marked |
 | ⌃⇧ 1…9, 0 | Send every window of the focused app, from any workspace or display, to workspace N on the focused window's display |
 | ⌥⇧ [ | Auto-arrange: every app on the screen under the mouse onto a workspace of its kind. Apps with an app rule go to its workspace; the rest are grouped (browsers, code, chat, docs, media, other) onto the workspaces no rule claims, and a group joins a rule of its kind (Terminal goes with a VS Code rule). Minimized, full-screen, scratchpad and ignored windows stay put; pressing it again changes nothing |
-| ⌃⌥ P / ⌥⌘ P | Pin the focused window above the others: on its workspace / on every workspace of its screen (again to unpin). While another app is in front a live copy floats in its place (needs Screen Recording); click it to use the real window. Right-click a title bar for the same menu |
+| ⌃⌥ P / ⌥⌘ P | Pin the focused window above the others: on its workspace / on every workspace of its screen (again to unpin). While another app is in front a live copy floats in its place (needs Screen Recording); rest the mouse on it or click it to use the real window. Right-click a title bar for the same menu |
 | ⌥⇧ R | Bring back all hidden windows |
 | ⌥⌘ Space | Open or close the overview (⌥ Space is left free for iTerm's hotkey window) |
 | ⌥⇧⌘ Space | Open or close App Exposé for the focused app |
