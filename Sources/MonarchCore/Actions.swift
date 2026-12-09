@@ -111,6 +111,8 @@ public enum Action: String, CaseIterable, Sendable, Codable {
     case workspaceNext = "workspace.next"
     case workspacePrevious = "workspace.previous"
     case restoreAllWindows = "workspace.restoreAll"
+    /// ⌥⇧ [: every app on the screen under the mouse onto a workspace of its kind (see `AutoArrange`).
+    case autoArrange = "workspace.autoArrange"
     /// A second key for the same thing (⌃⌥⌘ A).
     case restoreAllWindowsAlt = "workspace.restoreAll.alt"
 
@@ -212,6 +214,7 @@ public enum Action: String, CaseIterable, Sendable, Codable {
         case .gatherApp10: "ctrl+shift+0"
         case .restoreAllWindows: "alt+shift+r"
         case .restoreAllWindowsAlt: ""
+        case .autoArrange: "alt+shift+["
         case .toggleOverview: "alt+cmd+space"
         case .toggleAppExpose: "alt+cmd+shift+space"
         case .openTerminal: ""

@@ -98,3 +98,24 @@ public enum SystemShortcuts {
         return Set(all.compactMap { e in Shortcut(e.shortcut).flatMap { mine.contains($0) ? e.id : nil } })
     }
 }
+
+/// The modifiers held while the switcher is open: those of the key that opened it, without ⇧
+/// (⇧ goes back). ⌘Tab holds ⌘, a binding like ⌥Tab holds ⌥. Letting go of any of them picks.
+public enum SwitcherHold {
+    static let kinds: [(bit: UInt32, name: String)] = [(Shortcut.control, "ctrl"), (Shortcut.option, "alt"), (Shortcut.cmd, "cmd")]
+
+    public static func modifiers(of s: Shortcut?) -> UInt32 {
+        let m = (s?.modifiers ?? Shortcut.cmd) & (Shortcut.cmd | Shortcut.option | Shortcut.control)
+        return m == 0 ? Shortcut.cmd : m
+    }
+
+    /// True while every held modifier is down. `cmd`, `option`, `control`: the live state.
+    public static func isDown(_ hold: UInt32, cmd: Bool, option: Bool, control: Bool) -> Bool {
+        (hold & Shortcut.cmd == 0 || cmd) && (hold & Shortcut.option == 0 || option) && (hold & Shortcut.control == 0 || control)
+    }
+
+    /// The in-panel key `key` (e.g. "left") with the held modifiers: "alt+left" for ⌥Tab.
+    public static func panelKey(_ key: String, hold: UInt32) -> String {
+        (kinds.filter { hold & $0.bit != 0 }.map(\.name) + [key]).joined(separator: "+")
+    }
+}

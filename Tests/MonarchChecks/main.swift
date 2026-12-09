@@ -697,6 +697,13 @@ run("UndoRemovedTests.testHelpSheetHasNoUndoRow") { UndoRemovedTests().testHelpS
 run("AppExposeTriggerTests.testVerifyWaitIsLongEnoughForASlowDock") { AppExposeTriggerTests().testVerifyWaitIsLongEnoughForASlowDock() }
 run("AppExposeTriggerTests.testFallbackIsRememberedAndForgotten") { AppExposeTriggerTests().testFallbackIsRememberedAndForgotten() }
 run("AppExposeTriggerTests.testDockIsReadOnlyWhenItsStateIsUnknown") { AppExposeTriggerTests().testDockIsReadOnlyWhenItsStateIsUnknown() }
+run("SwitcherHoldTests.testHoldFollowsTheOpeningKey") { SwitcherHoldTests().testHoldFollowsTheOpeningKey() }
+run("AutoArrangeTests.testCategories") { AutoArrangeTests().testCategories() }
+run("AutoArrangeTests.testRulesThenGroups") { AutoArrangeTests().testRulesThenGroups() }
+run("AutoArrangeTests.testNoRulesFillFromOne") { AutoArrangeTests().testNoRulesFillFromOne() }
+run("AutoArrangeTests.testIgnoredAndOtherDisplayRulesStay") { AutoArrangeTests().testIgnoredAndOtherDisplayRulesStay() }
+run("AutoArrangeTests.testGroupsPastTheLastFreeWorkspaceShareIt") { AutoArrangeTests().testGroupsPastTheLastFreeWorkspaceShareIt() }
+run("AutoArrangeTests.testPlanLeavesArrangedWindowsAlone") { AutoArrangeTests().testPlanLeavesArrangedWindowsAlone() }
 run("AppExposeTests.testSearchMatchesEveryWordAnyCase") { AppExposeTests().testSearchMatchesEveryWordAnyCase() }
 run("AppExposeTests.testOrderIsRecentFirstMinimizedLast") { AppExposeTests().testOrderIsRecentFirstMinimizedLast() }
 run("AppExposeTests.testAppsForTabAreRecentFirst") { AppExposeTests().testAppsForTabAreRecentFirst() }

@@ -1091,7 +1091,7 @@ struct ActionRegressionTests {
             if a.isFocusAction { focus += 1 }
             if a.arrangeCount != nil { arranges += 1 }
         }
-        soft(switchers == 4 && workspaces == 55 && focus == 7 && arranges == 10)
+        soft(switchers == 4 && workspaces == 56 && focus == 7 && arranges == 10)
         expect(ok)
     }
 
