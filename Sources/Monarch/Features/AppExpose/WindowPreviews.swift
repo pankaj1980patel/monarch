@@ -3,8 +3,8 @@ import ScreenCaptureKit
 
 /// Live window pictures for App Exposé, from ScreenCaptureKit.
 ///
-/// This is the only place Monarch captures the screen, and only while App Exposé opens with
-/// `appExposePreviews` on. It needs Screen Recording permission; without it nothing is captured
+/// Monarch captures the screen here, only while App Exposé opens with `appExposePreviews` on,
+/// and for the live copies of pinned windows (`PinOverlays`). It needs Screen Recording permission; without it nothing is captured
 /// and App Exposé shows title cards. Pictures are taken each time it opens, at the size they're
 /// drawn, and the latest one of each window is kept in memory (never on disk) until the window closes.
 enum WindowPreviews {

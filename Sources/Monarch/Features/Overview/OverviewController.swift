@@ -423,12 +423,14 @@ final class OverviewController {
     /// Scrolls card `ci` by `rows` (positive = later windows). The selection stays on its window
     /// while it's in sight. Returns whether it moved.
     @discardableResult
-    private func scrollCard(_ si: Int, _ ci: Int, by rows: Int) -> Bool {
+    /// `keepWindow`: the selection stays on the window it's on (the wheel); false, it stays on
+    /// its row, so it lands on the window scrolled into sight there (↑ / ↓ at a card's edge).
+    private func scrollCard(_ si: Int, _ ci: Int, by rows: Int, keepWindow: Bool = true) -> Bool {
         let before = offset(si, ci)
         setOffset(si, ci, before + rows)
         let moved = offset(si, ci) - before
         guard moved != 0 else { setOffset(si, ci, before); return false }
-        if stripSel == nil, selection.screen == si, selection.card == ci, selection.row > 0 {
+        if keepWindow, stripSel == nil, selection.screen == si, selection.card == ci, selection.row > 0 {
             selection.row = min(max(selection.row - moved, 1), screens[si].shownRows[ci])
         }
         redrawSelection()
@@ -506,13 +508,13 @@ final class OverviewController {
         case 126:
             if held { shiftWindow(dx: 0, dy: -1); break }
             // On a card's top row with windows above it: scroll them into sight.
-            if isValid(selection), selection.row == 1, scrollCard(selection.screen, selection.card, by: -1) { break }
+            if isValid(selection), selection.row == 1, scrollCard(selection.screen, selection.card, by: -1, keepWindow: false) { break }
             moveSelection(dx: 0, dy: -1)
         case 125:
             if held { shiftWindow(dx: 0, dy: 1); break }
             // On a card's last row with windows below it: scroll them into sight.
             if isValid(selection), selection.row > 0, selection.row == screens[selection.screen].shownRows[selection.card],
-               scrollCard(selection.screen, selection.card, by: 1) { break }
+               scrollCard(selection.screen, selection.card, by: 1, keepWindow: false) { break }
             let before = selection
             moveSelection(dx: 0, dy: 1)
             // Already on the bottom row: ↓ goes into the bottom panel, at its current page.
@@ -554,7 +556,9 @@ final class OverviewController {
             if !e.isARepeat { search(AppExposeModel.typeInSearch(query, selected: allSelected, " ")) }
             return true
         }
-        guard grabbed == nil, OverviewModel.workspace(forKeyCode: code) == nil,
+        guard grabbed == nil,
+              OverviewModel.workspace(forKeyCode: code) == nil
+                || AppExposeModel.digitTypes(query: query, shift: e.modifierFlags.contains(.shift)),
               let typed = e.characters, !typed.isEmpty,
               typed.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && $0.value < 0xF700 && $0 != " " })
         else { return false }

@@ -38,6 +38,7 @@ public enum ShortcutCatalog {
             (.toggleAppExpose, "App Exposé: windows of the focused app"),
             (.scratchpadToggle, "Scratchpad: show / hide"), (.scratchpadSet, "Make this the scratchpad window"),
             (.autoArrange, "Auto-arrange apps into workspaces"),
+            (.pinWorkspace, "Pin window on this workspace"), (.pinGlobal, "Pin window on every workspace"),
             (.restoreAllWindows, "Bring back all hidden windows"), (.restoreAllWindowsAlt, "Bring back all hidden windows (second key)"),
         ]),
         group("Switcher", [

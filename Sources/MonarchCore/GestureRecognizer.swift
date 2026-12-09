@@ -91,9 +91,14 @@ public struct GestureConfig: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = GestureConfig()
+        // Words from a fixed set: an unknown one (a typo) falls back to the default, like the
+        // config's other such settings, instead of failing the whole "gestures" block.
+        func word<T: RawRepresentable>(_ key: CodingKeys) -> T? where T.RawValue == String {
+            ((try? c.decodeIfPresent(String.self, forKey: key)) ?? nil).flatMap(T.init(rawValue:))
+        }
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? d.enabled
-        trigger = try c.decodeIfPresent(Trigger.self, forKey: .trigger) ?? d.trigger
-        appExpose = try c.decodeIfPresent(AppExpose.self, forKey: .appExpose) ?? d.appExpose
+        trigger = word(.trigger) ?? d.trigger
+        appExpose = word(.appExpose) ?? d.appExpose
         threeFinger = try c.decodeIfPresent(Double.self, forKey: .threeFinger) ?? d.threeFinger
         fourFinger = try c.decodeIfPresent(Double.self, forKey: .fourFinger) ?? d.fourFinger
         ratio = try c.decodeIfPresent(Double.self, forKey: .ratio) ?? d.ratio
@@ -101,11 +106,11 @@ public struct GestureConfig: Codable, Sendable, Equatable {
         lockDistance = try c.decodeIfPresent(Double.self, forKey: .lockDistance) ?? d.lockDistance
         overviewTravel = try c.decodeIfPresent(Double.self, forKey: .overviewTravel) ?? d.overviewTravel
         thumbRejection = try c.decodeIfPresent(Bool.self, forKey: .thumbRejection) ?? d.thumbRejection
-        thumbArea = try c.decodeIfPresent(ThumbArea.self, forKey: .thumbArea) ?? d.thumbArea
+        thumbArea = word(.thumbArea) ?? d.thumbArea
         thumbAreaWidth = try c.decodeIfPresent(Double.self, forKey: .thumbAreaWidth) ?? d.thumbAreaWidth
         blockScroll = try c.decodeIfPresent(Bool.self, forKey: .blockScroll) ?? d.blockScroll
         thumbCorner = try c.decodeIfPresent(Double.self, forKey: .thumbCorner) ?? d.thumbCorner
-        thumbCorners = try c.decodeIfPresent([Corner].self, forKey: .thumbCorners)
+        thumbCorners = ((try? c.decodeIfPresent([String].self, forKey: .thumbCorners)) ?? nil).map { $0.compactMap(Corner.init(rawValue:)) }
     }
 
     public func threshold(fingers: Int) -> Double { fingers == 3 ? threeFinger : fourFinger }

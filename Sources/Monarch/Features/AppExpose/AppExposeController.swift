@@ -96,6 +96,9 @@ final class AppExposeController {
         guard let d = screens.first(where: { $0.frame.contains(mouse) }) ?? screens.first else { return }
         let ids = windows(of: app)
         guard !ids.isEmpty else { onNotice?("\(appName(app)) has no windows"); return }
+        // Checked before `willOpen` closes the overview or the switcher: giving up after that
+        // would leave nothing on screen.
+        guard fits(ids, on: d, screens: screens) else { onNotice?(Self.tooMany(appName(app))); return }
         willOpen?()
         isOpen = true
         query = ""
@@ -177,7 +180,7 @@ final class AppExposeController {
         if layout.tiles.count != items.count {
             let name = appName(pid)
             close()
-            onNotice?("\(name) has too many windows for App Exposé")
+            onNotice?(Self.tooMany(name))
             return
         }
         let now = PerformanceMonitor.now()
@@ -205,9 +208,11 @@ final class AppExposeController {
         let wanted = sides
         failed.formUnion(wanted.keys)   // cleared one by one as pictures arrive
         WindowPreviews.capture(Array(wanted.keys), longestSide: { wanted[$0] ?? 800 }, each: { [weak self] id, picture in
-            guard let self, self.isOpen, self.generation == gen, self.items.contains(where: { $0.id == id }) else { return }
+            guard let self, self.isOpen, self.generation == gen else { return }
+            // It could be captured, even if a search hid it meanwhile (kept for when it's back).
             self.failed.remove(id)
             self.pictures[id] = picture.image
+            guard self.items.contains(where: { $0.id == id }) else { return }
             self.shownAt[id] = PerformanceMonitor.now()
             self.panel.picture(for: id, image: picture.image)
         }, done: { [weak self] in
@@ -273,6 +278,14 @@ final class AppExposeController {
                                needsPermission: previews && !WindowPreviews.allowed, query: query, querySelected: querySelected)
     }
 
+    private static func tooMany(_ app: String) -> String { "\(app) has too many windows for App Exposé" }
+
+    /// Every window of `ids` gets a card big enough to see on `d`.
+    private func fits(_ ids: [CGWindowID], on d: Display, screens: [Display]) -> Bool {
+        let aspects = ids.map { AppExposeModel.aspect(item(for: $0, screens: screens).rect?.size) }
+        return AppExposeModel.layout(aspects: aspects, size: d.frame.size).tiles.count == ids.count
+    }
+
     private func item(for id: CGWindowID, screens: [Display]) -> AppExposeItem {
         let w = engine.windows[id]
         let state = workspaces.state
@@ -329,20 +342,22 @@ final class AppExposeController {
     fileprivate func key(_ e: NSEvent) -> Bool {
         let code = Int(e.keyCode)
         let mods = e.modifierFlags.intersection([.command, .control, .option])
-        if mods == [.command], code == 0 {                                                  // ⌘A: select the search
+        // ⌘A ⌘W ⌘M ⌘S are without ⇧ only (⇧ is left out of `mods`: it types capitals).
+        let plainCommand = mods == [.command] && !e.modifierFlags.contains(.shift)
+        if plainCommand, code == 0 {                                                        // ⌘A: select the search
             if !query.isEmpty, !querySelected { querySelected = true; panel.header(header()) }
             return true
         }
         let wasSelected = querySelected, before = query
         querySelected = false
-        let handled = handleKey(e, code: code, mods: mods, selected: wasSelected)
+        let handled = handleKey(e, code: code, mods: mods, plainCommand: plainCommand, selected: wasSelected)
         if wasSelected, isOpen, query == before { panel.header(header()) }                  // just unselect
         return handled
     }
 
-    private func handleKey(_ e: NSEvent, code: Int, mods: NSEvent.ModifierFlags, selected allSelected: Bool) -> Bool {
+    private func handleKey(_ e: NSEvent, code: Int, mods: NSEvent.ModifierFlags, plainCommand: Bool, selected allSelected: Bool) -> Bool {
         if code == 53 { query.isEmpty ? close() : search(""); return true }                // ⎋: clear search, then close
-        if mods == [.command], [13, 46].contains(code) {                                    // ⌘W ⌘M
+        if plainCommand, [13, 46].contains(code) {                                          // ⌘W ⌘M
             guard items.indices.contains(self.selected) else { NSSound.beep(); return true }
             let id = items[self.selected].id
             if code == 13 { WindowActions.close(id, engine: engine) } else { WindowActions.minimize(id, engine: engine) }
@@ -352,7 +367,7 @@ final class AppExposeController {
            let q = AppExposeModel.editSearch(query, selected: allSelected, keyCode: code, command: mods == [.command], option: mods == [.option]) {
             search(q); return true                                                          // ⌫, ⌥⌫ word, ⌘⌫ all
         }
-        if mods == [.command], code == 1, needsPermission {                                 // ⌘S: Screen Recording settings
+        if plainCommand, code == 1, needsPermission {                                 // ⌘S: Screen Recording settings
             close()
             // Asks macOS first (that's what puts Monarch in the list), then shows the page.
             WindowPreviews.requestOnce()
@@ -370,7 +385,8 @@ final class AppExposeController {
         case 48: switchApp(step: e.modifierFlags.contains(.shift) ? -1 : 1)                 // ⇥ / ⇧⇥
         default:
             // 1–9: the card with that number.
-            if let n = OverviewModel.workspace(forKeyCode: code), n >= 1, n <= 9 {
+            if let n = OverviewModel.workspace(forKeyCode: code), n >= 1, n <= 9,
+               !AppExposeModel.digitTypes(query: query, shift: e.modifierFlags.contains(.shift)) {
                 if n - 1 < items.count { pick(n - 1) } else { NSSound.beep() }
                 return true
             }

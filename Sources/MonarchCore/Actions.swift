@@ -113,6 +113,10 @@ public enum Action: String, CaseIterable, Sendable, Codable {
     case restoreAllWindows = "workspace.restoreAll"
     /// ⌥⇧ [: every app on the screen under the mouse onto a workspace of its kind (see `AutoArrange`).
     case autoArrange = "workspace.autoArrange"
+    /// ⌃⌥ P: keeps the focused window above the others on its workspace (again to unpin).
+    case pinWorkspace = "workspace.pin"
+    /// ⌥⌘ P: keeps the focused window above the others, on every workspace of its screen.
+    case pinGlobal = "workspace.pinGlobal"
     /// A second key for the same thing (⌃⌥⌘ A).
     case restoreAllWindowsAlt = "workspace.restoreAll.alt"
 
@@ -215,6 +219,8 @@ public enum Action: String, CaseIterable, Sendable, Codable {
         case .restoreAllWindows: "alt+shift+r"
         case .restoreAllWindowsAlt: ""
         case .autoArrange: "alt+shift+["
+        case .pinWorkspace: "ctrl+alt+p"
+        case .pinGlobal: "alt+cmd+p"
         case .toggleOverview: "alt+cmd+space"
         case .toggleAppExpose: "alt+cmd+shift+space"
         case .openTerminal: ""

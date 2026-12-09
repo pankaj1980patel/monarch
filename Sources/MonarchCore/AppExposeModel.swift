@@ -41,6 +41,11 @@ public enum AppExposeModel {
         return String(query.dropLast())
     }
 
+    /// A digit key types into the search (to find "workspace 2") once something has been typed
+    /// there and ⇧ isn't held; otherwise it keeps its own meaning (show a workspace, pick a card,
+    /// ⇧: send the selected window).
+    public static func digitTypes(query: String, shift: Bool) -> Bool { !query.isEmpty && !shift }
+
     /// Text typed into the search: added to it, or in place of it when it's all selected (⌘A).
     public static func typeInSearch(_ query: String, selected: Bool, _ typed: String) -> String {
         selected ? typed : query + typed
