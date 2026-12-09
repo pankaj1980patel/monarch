@@ -206,7 +206,9 @@ struct ThumbAreaTests {
         expect(old.thumbArea == .left)                          // configs from before: left third
         var c = AppConfiguration(); var bad = GestureConfig(); bad.thumbAreaWidth = 0.05; c.gestures = bad
         expect(c.validate().contains { $0.contains("thumbAreaWidth") })
-        expect((try? JSONDecoder().decode(GestureConfig.self, from: Data(#"{"thumbArea": "middle"}"#.utf8))) == nil)
+        // A typo falls back to the default word, keeping the other settings (and the rest of the file).
+        let typo = try JSONDecoder().decode(GestureConfig.self, from: Data(#"{"thumbArea": "middle", "appExpose": "Monarch", "trigger": "lift", "thumbCorners": ["topLeft", "top"]}"#.utf8))
+        expect(typo.thumbArea == .left && typo.appExpose == .monarch && typo.trigger == .lift && typo.thumbCorners == [.topLeft])
     }
 }
 

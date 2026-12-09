@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
     private lazy var snap = SnapManager(engine: engine, displays: displays, perf: perf)
     private lazy var autoFocus = AutoFocusManager(engine: engine, displays: displays, perf: perf, toast: toast)
     private lazy var workspaces = WorkspaceManager(engine: engine, displays: displays, perf: perf)
+    private lazy var titleBarMenu = TitleBarMenu(engine: engine, workspaces: workspaces)
     private lazy var overview = OverviewController(engine: engine, displays: displays, workspaces: workspaces,
                                                    perf: perf)
     private lazy var appExpose = AppExposeController(engine: engine, displays: displays, workspaces: workspaces,
@@ -302,6 +303,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
         dragSnap.configure(enabled: config.dragToSnap && active, gaps: config.gaps.clamped)
         snap.isExcluded = { [workspaces] pid in workspaces.isIgnored(pid: pid) }
         workspaces.setActive(active)
+        titleBarMenu.configure(enabled: active)
+        workspaces.pinMenu = { [unowned self] id, p in titleBarMenu.show(for: id, at: p) }
         if !active { overview.close(); appExpose.close() }
         gestures.configure(config.gestures ?? GestureConfig(), active: active)
         updateStatusTitle()

@@ -698,6 +698,10 @@ run("AppExposeTriggerTests.testVerifyWaitIsLongEnoughForASlowDock") { AppExposeT
 run("AppExposeTriggerTests.testFallbackIsRememberedAndForgotten") { AppExposeTriggerTests().testFallbackIsRememberedAndForgotten() }
 run("AppExposeTriggerTests.testDockIsReadOnlyWhenItsStateIsUnknown") { AppExposeTriggerTests().testDockIsReadOnlyWhenItsStateIsUnknown() }
 run("SwitcherHoldTests.testHoldFollowsTheOpeningKey") { SwitcherHoldTests().testHoldFollowsTheOpeningKey() }
+run("PinTests.testToggleAndSwitchKinds") { PinTests().testToggleAndSwitchKinds() }
+run("PinTests.testClearedOnCloseAndNewBoot") { PinTests().testClearedOnCloseAndNewBoot() }
+run("PinTests.testOlderFilesDecode") { try PinTests().testOlderFilesDecode() }
+run("SearchDigitTests.testDigitsTypeOnceSearching") { SearchDigitTests().testDigitsTypeOnceSearching() }
 run("AutoArrangeTests.testCategories") { AutoArrangeTests().testCategories() }
 run("AutoArrangeTests.testRulesThenGroups") { AutoArrangeTests().testRulesThenGroups() }
 run("AutoArrangeTests.testNoRulesFillFromOne") { AutoArrangeTests().testNoRulesFillFromOne() }

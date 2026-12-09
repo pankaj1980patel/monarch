@@ -75,6 +75,7 @@ final class WorkspaceManager {
             if state.windowClosed(id) { changed = true }           // the scratchpad window closed
             if state.forgetMinimized(id) { changed = true }
             if state.forgetFullScreen(id) != nil { changed = true }
+            if state.setPin(id, nil) { changed = true; syncPins() }
             if changed { save() }
         }
         engine.onAdd { [unowned self] w in windowAdded(w) }
@@ -224,7 +225,10 @@ final class WorkspaceManager {
             // After apps have been discovered: bring back windows a crash or a lost entry left
             // parked with no workspace that knows them.
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.rescueParkedOrphans() }
+            // Pins saved this boot: their copies, once the windows are known.
+            DispatchQueue.main.asyncAfter(deadline: .now() + engine.settlingFor + 0.5) { [weak self] in self?.syncPins() }
         } else {
+            syncPins()
             restoreWork?.cancel()
             restoreWork = nil
             // Nobody manages workspaces while this is off: windows left parked would look lost.
@@ -400,6 +404,8 @@ final class WorkspaceManager {
         else if let n = action.sendAllWorkspace, let d = mouseDisplay() { sendAll(to: n, from: d, eventTime: eventTime) }
         else if let n = action.gatherAppWorkspace { gatherApp(to: n, eventTime: eventTime) }
         else if action == .autoArrange, let d = mouseDisplay() { autoArrange(on: d, eventTime: eventTime) }
+        else if action == .pinWorkspace { togglePin(.workspace) }
+        else if action == .pinGlobal { togglePin(.global) }
         else if action == .scratchpadToggle { scratchpadToggle(eventTime: eventTime) }
         else if action == .scratchpadSet { scratchpadSet() }
         else if action.isRestoreAll { restoreAll(); hud.toast("All windows back", on: mouseDisplay()) }
@@ -433,7 +439,8 @@ final class WorkspaceManager {
         // workspace being left (below its showing windows).
         let screens = displays.displays
         let skip = ignoredPIDs()
-        let sleepers = Sleepers.leaving(windows: engine.windows.values.filter { !skip.contains($0.pid) }.map { ($0.id, isAsleep($0), $0.frame) },
+        let pinnedEverywhere = state.globallyPinned
+        let sleepers = Sleepers.leaving(windows: engine.windows.values.filter { !skip.contains($0.pid) && !pinnedEverywhere.contains($0.id) }.map { ($0.id, isAsleep($0), $0.frame) },
                                         display: display.id, isParked: { self.state.isParked($0) || self.moves.isParking($0) },
                                         displayOf: { Geometry.display(for: $0, in: screens)?.id })
         for (i, id) in sleepers.enumerated() {
@@ -501,6 +508,8 @@ final class WorkspaceManager {
         let frame = CurrentFrame.best(restoreTarget: moves.restoreTarget(id), live: WindowList.frame(of: id), cached: w.frame)
         guard !isOffScreen(frame), let d = Geometry.display(for: frame, in: displays.displays) else { return }
         guard n != state.activeWorkspace(d.uuid) else { return }
+        // Sent to one workspace: no longer on every one (a workspace pin goes with it).
+        if state.pin(of: id) == .global { state.setPin(id, .workspace) }
         lastSwitch = PerformanceMonitor.now()
         state.makeRoom(1, onTopOf: n, on: d.uuid)                 // on top of what's there
         state.hidden[String(id)] = entry(for: frame, ws: n, display: d, z: 1)
@@ -559,7 +568,9 @@ final class WorkspaceManager {
 
         // The app's windows, top-most first: showing ones in window-server order, then parked
         // ones by their stack position. Minimized windows stay where they are.
-        let appWindows = engine.windows.values.filter { $0.pid == fw.pid && !$0.isMinimized && !moves.isParking($0.id) && !isIgnored($0.id) }
+        let pinnedEverywhere = state.globallyPinned
+        let appWindows = engine.windows.values.filter { $0.pid == fw.pid && !$0.isMinimized && !moves.isParking($0.id) && !isIgnored($0.id)
+            && !pinnedEverywhere.contains($0.id) }
         let rank = Dictionary(live.order.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { a, _ in a })
         var located: [(id: UInt32, location: AppGather.Location, key: Int)] = []
         for w in appWindows {
@@ -615,7 +626,8 @@ final class WorkspaceManager {
             located.append((id, .shown(on: display, frame: f), rank[id] ?? 50_000))
         }
         for (k, e) in state.hidden where e.scr == display.uuid && !e.isAsleep && !e.isScratchpad {
-            guard let id = UInt32(k), id != pad, let w = engine.windows[id], !w.isMinimized,
+            // Asleep covers minimized windows and windows of hidden apps (⌘H).
+            guard let id = UInt32(k), id != pad, let w = engine.windows[id], !isAsleep(w), !w.isFullScreen,
                   !moves.isParking(id), !isIgnored(id) else { continue }
             located.append((id, .parked(e), 100_000 + e.ws * 1_000 + e.z))
         }
@@ -716,6 +728,52 @@ final class WorkspaceManager {
                                                     w: fitted.width, h: fitted.height, z: 1)
             run(seq: seq, parks: [id], home: target, restores: []) { [weak self] in self?.save(); done?() }
         }
+    }
+
+    // MARK: Pins
+
+    /// How a window is pinned, if it is (the title-bar menu shows it).
+    func pin(of id: CGWindowID) -> Pin? { state.pin(of: id) }
+
+    /// ⌃⌥ P / ⌥⌘ P (or the title-bar menu): pins `id` (the focused window when nil) as `kind`;
+    /// already pinned that way, unpins it.
+    func togglePin(_ kind: Pin, id: CGWindowID? = nil) {
+        let d = mouseDisplay()
+        guard isActive, let id = id ?? engine.focusedID, engine.windows[id] != nil,
+              !state.isParked(id), !isIgnored(id), id != state.scratchpad else { NSSound.beep(); return }
+        let now = state.togglePin(id, kind)
+        save()
+        let app = engine.windows[id].flatMap { engine.apps[$0.pid]?.name } ?? "?"
+        Log.info(.workspaces, "pin \(app) \(id): \(now?.rawValue ?? "off")")
+        hud.toast(now.map { $0 == .workspace ? "Pinned on this workspace" : "Pinned on every workspace" } ?? "Unpinned", on: d)
+        if now != nil, !WindowPreviews.allowed {
+            // The copy that keeps it on top is a screen capture.
+            hud.toast("Allow Screen Recording to keep pinned windows on top", on: d)
+            WindowPreviews.requestOnce()
+        }
+        syncPins()
+    }
+
+    /// The live copies that keep pinned windows above the others (see `PinOverlays`).
+    private lazy var overlays: PinOverlays = {
+        let o = PinOverlays(engine: engine)
+        o.isShowing = { [unowned self] id in pinShowing(id) }
+        o.onClick = { [unowned self] id in focus?(id, "12 workspace: pin copy → focused", PerformanceMonitor.now()) }
+        o.onMenu = { [unowned self] id, p in pinMenu?(id, p) }
+        return o
+    }()
+
+    /// Right-click on a pinned window's copy: the title-bar pin menu (set by the app).
+    var pinMenu: ((CGWindowID, NSPoint) -> Void)?
+
+    private func syncPins() { overlays.set(isActive ? state.pinned : []) }
+
+    /// A pinned window shows where it belongs: on screen, not parked (its workspace left),
+    /// minimized, of a hidden app or in full screen.
+    private func pinShowing(_ id: CGWindowID) -> Bool {
+        guard isActive, let w = engine.windows[id], !state.isParked(id), !moves.isParking(id), !isAsleep(w), !w.isFullScreen,
+              let f = WindowList.frame(of: id) else { return false }
+        return !isOffScreen(f)
     }
 
     // MARK: Scratchpad
@@ -1436,8 +1494,11 @@ final class WorkspaceManager {
                                           isParked: { self.state.isParked($0) },
                                           displayOf: { Geometry.display(for: $0, in: screens)?.id }, display: display.id)
         guard !includeIgnored else { return all }
+        // Pinned on every workspace: never parked, so never "leaving".
+        let pinnedEverywhere = state.globallyPinned
         let skip = ignoredPIDs()
-        return skip.isEmpty ? all : all.filter { id in engine.windows[id].map { !skip.contains($0.pid) } ?? true }
+        guard !skip.isEmpty || !pinnedEverywhere.isEmpty else { return all }
+        return all.filter { id in !pinnedEverywhere.contains(id) && (engine.windows[id].map { !skip.contains($0.pid) } ?? true) }
     }
 
     /// Every window on `display` right now, top-most first, including windows still on their

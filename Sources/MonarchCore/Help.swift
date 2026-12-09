@@ -78,6 +78,8 @@ public enum HelpSheet {
             family(.sendAllToWorkspace1, .sendAllToWorkspace9, .sendAllToWorkspace10, "Send all windows on screen to workspace N"),
             family(.gatherApp1, .gatherApp9, .gatherApp10, "All windows of the focused app to workspace N"),
             row(.autoArrange, "Auto-arrange this screen's apps into workspaces (app rules, then by kind)"),
+            row(.pinWorkspace, "Pin the focused window above the others on this workspace (again to unpin)"),
+            row(.pinGlobal, "Pin the focused window above the others on every workspace (again to unpin)"),
             row(.workspaceBackAndForth, "Back to the previous workspace (again to return)"),
             row(.workspaceNext, "Next workspace"), row(.workspacePrevious, "Previous workspace"),
             family(.moveFollow1, .moveFollow9, .moveFollow10, "Send focused window to workspace N and go there"),

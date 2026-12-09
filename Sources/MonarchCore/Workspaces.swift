@@ -77,6 +77,8 @@ public struct WorkspaceState: Codable, Sendable, Equatable {
     /// Window ID (as a string) -> the workspace that owns it while it's in macOS full screen.
     /// Nil in older files.
     public var fullScreen: [String: FullScreenWindow]?
+    /// Window ID (as a string) -> how it's pinned (see `Pin`). Nil in older files and when none is.
+    public var pins: [String: Pin]?
 
     public init() {}
 
@@ -114,7 +116,7 @@ public struct WorkspaceState: Codable, Sendable, Equatable {
     @discardableResult
     public mutating func adopt(boot current: String) -> Bool {
         defer { boot = current }
-        if let b = boot, b != current { scratchpad = nil; snapshots = nil; minimizedFrom = nil; fullScreen = nil }
+        if let b = boot, b != current { scratchpad = nil; snapshots = nil; minimizedFrom = nil; fullScreen = nil; pins = nil }
         guard let b = boot, b != current, !hidden.isEmpty else { return false }
         hidden.removeAll()
         resetActive()
