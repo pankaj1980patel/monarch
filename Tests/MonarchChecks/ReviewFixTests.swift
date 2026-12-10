@@ -148,14 +148,17 @@ struct QuitRestoreTests {
 
     func testLaunchAtLoginSurvivesAQuitMidRepair() throws {
         // A repair unregisters the agent and registers it a second later; a quit in between
-        // (a rebuild's restart) used to leave it off for good. The wish is kept apart from the
-        // agent, so the next copy and the build script register it again.
+        // (a rebuild's restart) used to leave it off for good. That second is marked, so the
+        // next copy and the build script finish the repair, and only then: an agent switched
+        // off in Login Items must stay off.
         let app = try source("Sources/Monarch/App/AppDelegate.swift")
-        expect(app.contains("forKey: \"launchAtLogin\""))
-        expect(app.contains("else if Self.loginWanted == true"))
-        expect(app.contains("guard self?.agentRepairStopped == false else { return }"))
+        expect(app.contains("forKey: \"loginRepairPending\""))
+        expect(app.contains("else if Self.repairPending, status == .notRegistered"))
+        expect(!app.contains("loginWanted"))
+        expect(app.contains("guard self?.agentRepairStopped == false else { Self.repairPending = false; return }"))
         let script = try source("scripts/build-app.sh")
-        expect(script.contains("defaults read \"$BUNDLE_ID\" launchAtLogin"))
+        expect(script.contains("defaults read \"$BUNDLE_ID\" loginRepairPending"))
+        expect(!script.contains("launchAtLogin"))
     }
 
     func testQuitBringsParkedWindowsBack() throws {

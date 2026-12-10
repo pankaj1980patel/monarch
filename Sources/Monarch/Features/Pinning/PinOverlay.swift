@@ -63,7 +63,7 @@ final class PinOverlays {
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let allowed = WindowPreviews.allowed
         for (id, o) in overlays {
-            if allowed, o.pid != front, let f = WindowList.frame(of: id), isShowing(id, f) { o.show(over: f) }
+            if allowed, o.pid != front, !o.isHeld, let f = WindowList.frame(of: id), isShowing(id, f) { o.show(over: f) }
             else { o.hide() }
         }
     }
@@ -88,6 +88,17 @@ final class PinOverlay: NSPanel {
     /// When the copy last came on screen, and the pending hover focus.
     private var shownAt: TimeInterval = 0
     private var dwell: Timer?
+    /// After a click or a rest on the copy: stays hidden while the real window comes to the
+    /// front (focusing is asynchronous, and a refresh meanwhile would show it again).
+    private var heldUntil: TimeInterval = 0
+    var isHeld: Bool { ProcessInfo.processInfo.systemUptime < heldUntil }
+
+    /// Hides the copy and focuses the real window.
+    private func handOver() {
+        heldUntil = ProcessInfo.processInfo.systemUptime + 1
+        hide()
+        onClick?(target)
+    }
     /// How long the mouse rests on the copy before the real window is focused: passing over it
     /// on the way somewhere else doesn't count.
     private static let hoverDelay: TimeInterval = 0.2
@@ -157,10 +168,7 @@ final class PinOverlay: NSPanel {
         CATransaction.commit()
     }
 
-    override func mouseDown(with event: NSEvent) {
-        hide()
-        onClick?(target)
-    }
+    override func mouseDown(with event: NSEvent) { handOver() }
 
     override func rightMouseDown(with event: NSEvent) { onMenu?(target, NSEvent.mouseLocation) }
 
@@ -175,8 +183,7 @@ final class PinOverlay: NSPanel {
                 guard let self, self.isVisible, NSEvent.pressedMouseButtons == 0,
                       self.frame.contains(NSEvent.mouseLocation) else { return }
                 self.dwell = nil
-                self.hide()
-                self.onClick?(self.target)
+                self.handOver()
             }
         }
     }

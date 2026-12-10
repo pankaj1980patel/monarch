@@ -390,6 +390,8 @@ final class AppExposeController {
                 if n - 1 < items.count { pick(n - 1) } else { NSSound.beep() }
                 return true
             }
+            // 0 has no card: nothing to pick, and not the start of a search.
+            if OverviewModel.workspace(forKeyCode: code) == 10, query.isEmpty { NSSound.beep(); return true }
             // Anything else typed searches the windows' titles and places.
             guard let typed = e.characters, !typed.isEmpty,
                   typed.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && $0.value < 0xF700 })

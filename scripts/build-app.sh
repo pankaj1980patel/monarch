@@ -215,8 +215,9 @@ AGENT_ON=0
 if [[ -x "$DEST/Contents/MacOS/$APP_NAME" ]] && "$DEST/Contents/MacOS/$APP_NAME" --login-status 2>/dev/null | grep -q "login agent: enabled"; then
   AGENT_ON=1
 fi
-# Launch at Login is on but the agent was lost (a quit mid-repair): the opened copy registers it again.
-if [[ "$(defaults read "$BUNDLE_ID" launchAtLogin 2>/dev/null)" == "1" ]]; then
+# A repair was cut off between unregister and register (a quit in that second): the opened
+# copy finishes it. Not otherwise: an agent switched off stays off.
+if [[ "$(defaults read "$BUNDLE_ID" loginRepairPending 2>/dev/null)" == "1" ]]; then
   AGENT_ON=1
 fi
 if [[ "${1:-}" == "--run" || $AGENT_ON == 1 ]]; then
