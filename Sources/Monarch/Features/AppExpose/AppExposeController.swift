@@ -151,11 +151,37 @@ final class AppExposeController {
         return appOrder().first
     }
 
-    /// The app's windows in card order.
+    /// The app's windows in card order: by workspace, most recent first within one.
     private func windows(of app: pid_t) -> [CGWindowID] {
+        let minimized = Set(engine.windows.values.filter { $0.pid == app && $0.isMinimized }.map(\.id))
+        let screens = displays.displays
+        let here = display?.uuid ?? screens.first { $0.frame.contains(AutoFocusManager.cursor()) }?.uuid   // before open sets it
+        // This display first, then the others in their usual order.
+        let order = screens.filter { $0.uuid == here } + screens.filter { $0.uuid != here }
+        return AppExposeModel.byWorkspace(recentWindows(of: app), place: { [self] in place(of: $0, displayOrder: order) },
+                                          minimized: minimized)
+    }
+
+    /// The app's windows, most recently used first (minimized last).
+    private func recentWindows(of app: pid_t) -> [CGWindowID] {
         let mine = engine.windows.values.filter { $0.pid == app }
         return AppExposeModel.order(windows: mine.map(\.id), mru: autoFocus.mru,
                                     minimized: Set(mine.filter(\.isMinimized).map(\.id)))
+    }
+
+    /// The display and workspace a window is on (or, minimized, was minimized from); nil for the
+    /// scratchpad and a window stranded off screen (they sort after the others).
+    private func place(of id: CGWindowID, displayOrder: [Display]) -> AppExposeModel.Place? {
+        let state = workspaces.state
+        guard let w = engine.windows[id] else { return nil }
+        func at(_ uuid: String, _ ws: Int) -> AppExposeModel.Place? {
+            guard ws != ParkedWindow.scratchpadWorkspace, let i = displayOrder.firstIndex(where: { $0.uuid == uuid }) else { return nil }
+            return AppExposeModel.Place(display: i, workspace: ws)
+        }
+        if w.isMinimized { return state.minimizedOrigin(id).flatMap { at($0.scr, $0.ws) } }
+        if let p = state.parked(id) { return at(p.scr, p.ws) }
+        guard !workspaces.isStranded(id), let d = Geometry.display(for: w.frame, in: displayOrder) else { return nil }
+        return at(d.uuid, state.workspace(of: id, displayUUID: d.uuid).number)
     }
 
     /// Apps with windows, most recently used first (for ⇥).
@@ -185,10 +211,15 @@ final class AppExposeController {
         }
         let now = PerformanceMonitor.now()
         for id in ids where pictures[id] != nil { shownAt[id] = now }
-        selected = keep.flatMap { k in items.firstIndex { $0.id == k } } ?? 0
-        // The first card is the focused window: start on the next one, like ⌘Tab, when the
-        // focused window is the app's first card and there's another.
-        if keep == nil, query.isEmpty, items.count > 1, items[0].id == engine.focusedID, !items[1].minimized { selected = 1 }
+        // Like ⌘Tab: start on the window used before the focused one (the cards go by workspace,
+        // so it can be anywhere), else on the most recent.
+        let start: CGWindowID? = {
+            guard keep == nil, query.isEmpty else { return keep }
+            let recent = recentWindows(of: pid).filter { id in items.contains { $0.id == id } }
+            return AppExposeModel.start(recent: recent, focused: engine.focusedID,
+                                        minimized: Set(items.filter(\.minimized).map(\.id)))
+        }()
+        selected = start.flatMap { k in items.firstIndex { $0.id == k } } ?? 0
         panel.load(header: header(), items: items, layout: layout, selected: selected, display: d,
                    pictures: pictures.filter { k, _ in ids.contains(k) })
         capturePictures(all: retake, done: done)
@@ -268,7 +299,7 @@ final class AppExposeController {
     }
 
     private func header() -> AppExposeHeader {
-        let n = windows(of: pid).count
+        let n = recentWindows(of: pid).count
         let hidden = engine.hiddenPIDs.contains(pid)
         return AppExposeHeader(name: appName(pid), icon: AppIcons.icon(pid, points: AppExposePanel.headerIcon),
                                cardIcon: AppIcons.icon(pid, points: AppExposePanel.cardIcon),

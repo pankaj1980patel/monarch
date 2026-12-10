@@ -15,6 +15,36 @@ public enum AppExposeModel {
         return out.filter { !minimized.contains($0) } + out.filter { minimized.contains($0) }
     }
 
+    /// Where a card sorts: its display (0 = the one App Exposé is on, then the others in order)
+    /// and its workspace there. Workspace numbers are per display, so the display comes first.
+    public struct Place: Sendable, Equatable {
+        public var display: Int
+        public var workspace: Int
+        public init(display: Int, workspace: Int) { self.display = display; self.workspace = workspace }
+    }
+
+    /// Card order: by display, then workspace (1, 2, …), keeping `recent`'s order (most recent
+    /// first) within one; windows with no place (scratchpad, off screen) after them; minimized
+    /// windows last, by where they were minimized from.
+    public static func byWorkspace(_ recent: [UInt32], place: (UInt32) -> Place?, minimized: Set<UInt32>) -> [UInt32] {
+        func key(_ id: UInt32) -> (Int, Int) { place(id).map { ($0.display, $0.workspace) } ?? (Int.max, Int.max) }
+        func sorted(_ ids: [UInt32]) -> [UInt32] {
+            ids.enumerated().sorted { a, b in
+                let (x, y) = (key(a.element), key(b.element))
+                return x != y ? x < y : a.offset < b.offset
+            }.map(\.element)
+        }
+        return sorted(recent.filter { !minimized.contains($0) }) + sorted(recent.filter { minimized.contains($0) })
+    }
+
+    /// The card App Exposé starts on, like ⌘Tab: the window used before the focused one, when
+    /// the focused one is the app's most recent and the one before it isn't minimized; else the
+    /// most recent. `recent`: the cards' windows, most recent first.
+    public static func start(recent: [UInt32], focused: UInt32?, minimized: Set<UInt32>) -> UInt32? {
+        if recent.count > 1, recent[0] == focused, !minimized.contains(recent[1]) { return recent[1] }
+        return recent.first
+    }
+
     /// Search: whether a window whose labels are `fields` matches `query`. Every word of the
     /// query must appear somewhere in them, ignoring case and accents. An empty query matches.
     public static func matches(_ query: String, _ fields: [String]) -> Bool {

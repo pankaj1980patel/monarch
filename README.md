@@ -169,7 +169,7 @@ While the switcher is open: Tab, ⇧Tab, ← and → move the selection, ↩ or 
 
 ### App Exposé
 
-⌥⇧⌘ Space, or a three-finger swipe down, shows every window of the focused app on the mouse's display, like macOS's App Exposé: live pictures of the windows, in rows, each keeping its proportions, with its title and where it is ("Workspace 3 (hidden)", "Minimized, from workspace 2") underneath. Unlike macOS's, it includes windows on hidden workspaces and on other displays, minimized windows and those of a hidden app.
+⌥⇧⌘ Space, or a three-finger swipe down, shows every window of the focused app on the mouse's display, like macOS's App Exposé: live pictures of the windows, in rows, each keeping its proportions, with its title and where it is ("Workspace 3 (hidden)", "Minimized, from workspace 2") underneath. The cards go by workspace (1, 2, …; the most recent first within one; with several displays, this display's first), then windows with no workspace (scratchpad, off screen), then minimized ones; it starts on the window you used before the current one, like ⌘Tab. Unlike macOS's, it includes windows on hidden workspaces and on other displays, minimized windows and those of a hidden app.
 
 Start typing to search: only windows whose title or place contain every word typed stay (case and accents ignored). ⌫ edits (⌥⌫ a word, ⌘⌫ all; ⌘A selects it, so typing replaces it), ⎋ clears the search (⎋ again closes), and while searching Space types a space instead of opening the window.
 
