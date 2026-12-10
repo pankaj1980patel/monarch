@@ -509,7 +509,7 @@ final class WorkspaceManager {
         guard !isOffScreen(frame), let d = Geometry.display(for: frame, in: displays.displays) else { return }
         guard n != state.activeWorkspace(d.uuid) else { return }
         // Sent to one workspace: no longer on every one (a workspace pin goes with it).
-        if state.pin(of: id) == .global { state.setPin(id, .workspace) }
+        if state.pin(of: id) == .global { state.setPin(id, .workspace); syncPins() }
         lastSwitch = PerformanceMonitor.now()
         state.makeRoom(1, onTopOf: n, on: d.uuid)                 // on top of what's there
         state.hidden[String(id)] = entry(for: frame, ws: n, display: d, z: 1)
@@ -747,11 +747,13 @@ final class WorkspaceManager {
         save()
         let app = engine.windows[id].flatMap { engine.apps[$0.pid]?.name } ?? "?"
         Log.info(.workspaces, "pin \(app) \(id): \(now?.rawValue ?? "off")")
-        hud.toast(now.map { $0 == .workspace ? "Pinned on this workspace" : "Pinned on every workspace" } ?? "Unpinned", on: d)
+        let done = now.map { $0 == .workspace ? "Pinned on this workspace" : "Pinned on every workspace" } ?? "Unpinned"
         if now != nil, !WindowPreviews.allowed {
-            // The copy that keeps it on top is a screen capture.
-            hud.toast("Allow Screen Recording to keep pinned windows on top", on: d)
+            // The copy that keeps it on top is a screen capture. One toast: a second would replace the first.
+            hud.toast(done + " · allow Screen Recording to keep it on top", on: d)
             WindowPreviews.requestOnce()
+        } else {
+            hud.toast(done, on: d)
         }
         syncPins()
     }

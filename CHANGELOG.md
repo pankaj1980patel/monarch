@@ -51,7 +51,9 @@ All notable changes to Monarch are listed here. Versions follow [semantic versio
 
 ### Fixed
 - Overview: ↓ / ↑ at the edge of a scrolling card goes to the next window in one press (it took two).
-- Launch at Login no longer switches itself off. Re-registering the login agent after a rebuild unregisters it and registers it again a second later; a quit in that second (a rebuild's restart) left it off for good. Monarch now remembers that Launch at Login is on: the next copy you open, and `build-app.sh`, register it again. Every register and unregister is logged.
+- Launch at Login no longer switches itself off. Re-registering the login agent after a rebuild unregisters it and registers it again a second later; a quit in that second (a rebuild's restart) left it off for good. Monarch now marks a repair that was cut off, and the next copy you open (or `build-app.sh`) finishes it; Launch at Login switched off, in Monarch or in Login Items, stays off. Every register and unregister is logged.
+- Pinned windows: clicking or resting on the copy no longer makes it flash back before the real window comes forward; sending a window pinned on every workspace to one removes its copy at once; without Screen Recording, pinning says both what it did and what to allow.
+- App Exposé: 0 with nothing typed beeps instead of searching for "0".
 - Overview and App Exposé: once you've typed in the search, digits go into it, so "workspace 2" can be found (⇧ digit still sends the window).
 - App Exposé: ⌘⇧W / ⌘⇧M / ⌘⇧A / ⌘⇧S no longer act like ⌘W / ⌘M / ⌘A / ⌘S; a window hidden by the search before its picture arrived keeps its picture; an app with too many windows no longer closes the overview or switcher first.
 - Auto-arrange leaves parked windows of hidden apps and full-screen windows alone.
