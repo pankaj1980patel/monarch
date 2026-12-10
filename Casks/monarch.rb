@@ -1,6 +1,6 @@
 cask "monarch" do
   version "0.1.0"
-  sha256 "c302879c07146336e05b6f0174467b667029f594e59419ef99373eaef8ed06fb"
+  sha256 "44bb6af299af042b1eed97d3b7e214f934f514a970cfa53d5bbc86ee1154a1a1"
 
   url "https://github.com/pankaj1980patel/monarch/releases/download/v#{version}/Monarch-#{version}.zip"
   name "Monarch"
@@ -12,8 +12,6 @@ cask "monarch" do
     strategy :github_latest
   end
 
-  # 0.1.0 is built for Apple silicon only. Remove this line once a release is universal.
-  depends_on arch: :arm64
   depends_on macos: ">= :sequoia"
 
   app "Monarch.app"

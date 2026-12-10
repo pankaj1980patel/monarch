@@ -2,7 +2,7 @@
 
 [![Latest release](https://img.shields.io/github/v/release/pankaj1980patel/monarch)](https://github.com/pankaj1980patel/monarch/releases/latest) [![macOS 15+](https://img.shields.io/badge/macOS-15%2B-blue)](#install) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE) [![Swift 6](https://img.shields.io/badge/Swift-6-orange)](Package.swift)
 
-**Monarch is a free, open-source, native window manager for macOS.** It lives in the menu bar and gives you keyboard window snapping, ten virtual workspaces per display, a ⌘Tab switcher that switches *windows* (not apps), a Mission Control–style overview, mouse-follows-focus, and three- and four-finger trackpad gestures. It's written in Swift 6 and AppKit and has no dependencies. Only Accessibility is required; Screen Recording is asked for only to show live window previews in App Exposé.
+**Monarch is a free, open-source, native window manager for macOS.** It lives in the menu bar and gives you keyboard window snapping, ten virtual workspaces per display, a ⌘Tab switcher that switches *windows* (not apps), a Mission Control–style overview, mouse-follows-focus, and three- and four-finger trackpad gestures. It's written in Swift 6 and AppKit and has no dependencies. Only Accessibility is required; Screen Recording is optional, for live window previews in App Exposé and the floating copy of a pinned window.
 
 If you're looking for an alternative to Rectangle, Magnet, Amethyst, yabai, AeroSpace or a Hammerspoon window setup, and you want workspaces that don't use macOS Spaces, Monarch is built for that.
 
@@ -32,7 +32,7 @@ If you're looking for an alternative to Rectangle, Magnet, Amethyst, yabai, Aero
 
 - **Event-driven, no polling:** Carbon hotkeys, Accessibility observers and a listen-only mouse tap. Monarch uses no CPU while you aren't doing anything.
 - **A frozen app can't freeze Monarch:** each app gets its own Accessibility queue with a 0.25 s timeout.
-- **Privacy:** no network access. Only Accessibility is needed. App Exposé's live window previews are the one thing that captures the screen: they need Screen Recording, are taken only while App Exposé opens, are kept only in memory (never saved to disk), and can be turned off (`appExposePreviews`).
+- **Privacy:** no network access. Only Accessibility is needed. Two things capture windows, both optional and both needing Screen Recording: App Exposé's live window previews (taken only while App Exposé opens, kept only in memory, never saved to disk, and can be turned off with `appExposePreviews`), and the live copy of a pinned window while another app is in front (shown, never stored).
 - **Fails safe:** private APIs (MultitouchSupport, SkyLight focus, Dock notifications) are loaded at runtime and checked. If one is missing on your macOS version, only that feature turns off.
 - **Starts at login and restarts if it crashes,** through a launch agent inside the app bundle.
 
@@ -385,7 +385,7 @@ Monarch doesn't tile automatically. Windows stay where you put them until you sn
 No. Monarch replaces a Hammerspoon setup and runs on its own, and doesn't talk to Hammerspoon. The [switching guide](docs/guides/switching-to-monarch.md) maps Hammerspoon window-management setups to Monarch's shortcuts.
 
 **Does it need Screen Recording permission?**
-Only for App Exposé's live window previews, and it's optional. Without it (or with `appExposePreviews` set to `false`) App Exposé shows app icons instead. The overview and switcher show window titles and app icons, never screenshots.
+Only for two optional things: App Exposé's live window previews, and the floating copy that keeps a pinned window on top. Without it (or with `appExposePreviews` set to `false`) App Exposé shows app icons instead, and a pinned window isn't kept above other apps. The overview and switcher show window titles and app icons, never screenshots.
 
 **Does it work with one display?**
 Yes. Features for multiple displays simply have nothing to do.
