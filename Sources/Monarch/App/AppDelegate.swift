@@ -473,11 +473,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
         do {
             if Self.loginAgent.status == .enabled || Self.loginAgent.status == .requiresApproval {
                 try Self.loginAgent.unregister()
+                Self.loginWanted = false
+                Log.notice(.app, "login agent: turned off")
             } else {
                 try Self.loginAgent.register()
+                Self.loginWanted = true
+                Log.notice(.app, "login agent: turned on (\(Self.agentStatus))")
                 if Self.loginAgent.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
             }
         } catch {
+            Log.error(.app, "login agent: couldn't change Launch at Login: \(error.localizedDescription)")
             let a = NSAlert()
             a.messageText = "Couldn't change Launch at Login"
             a.informativeText = error.localizedDescription
@@ -502,15 +507,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
     ///   Quit, or after a rebuild, which launchd refuses to start until it's registered again):
     ///   register again. The agent's copy then starts from this bundle and takes over (main.swift),
     ///   so crash restarts are back in effect.
+    ///
+    /// Launch at Login is remembered (`loginWanted`), not read back from the agent alone: a repair
+    /// unregisters and registers again a second later, and a quit in between (a rebuild's restart)
+    /// used to leave the agent off for good, with nothing to say it was ever on. Now the next copy
+    /// started by hand registers it again.
     private func migrateLoginItem() {
         if SMAppService.mainApp.status == .enabled {
             try? SMAppService.mainApp.unregister()
-            try? Self.loginAgent.register()
+            Self.loginWanted = true
+            Self.registerAgent("old login item moved to the agent")
             return
         }
+        let status = Self.loginAgent.status
+        if status == .enabled || status == .requiresApproval, Self.loginWanted == nil { Self.loginWanted = true }
         let fromAgent = ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] == monarchAgentLabel
-        guard !fromAgent, Self.loginAgent.status == .enabled else { return }
-        reregisterAgent(attempt: 0)
+        guard !fromAgent else { return }
+        if status == .enabled { reregisterAgent(attempt: 0) }
+        else if Self.loginWanted == true, status != .requiresApproval {
+            Log.notice(.app, "login agent: was \(Self.agentStatus) though Launch at Login is on; registering it again")
+            reregisterAgent(attempt: 0)
+        }
+    }
+
+    /// Whether the user wants Launch at Login (nil: not known yet, from before this was kept).
+    private static var loginWanted: Bool? {
+        get { UserDefaults.standard.object(forKey: "launchAtLogin") as? Bool }
+        set { UserDefaults.standard.set(newValue, forKey: "launchAtLogin") }
+    }
+
+    private static var agentStatus: String {
+        switch loginAgent.status {
+        case .notRegistered: "not registered"
+        case .enabled: "enabled"
+        case .requiresApproval: "waiting for approval in Login Items"
+        case .notFound: "not found"
+        @unknown default: "status \(loginAgent.status.rawValue)"
+        }
+    }
+
+    private static func registerAgent(_ why: String) {
+        do { try loginAgent.register(); Log.info(.app, "login agent: registered (\(why)): \(agentStatus)") }
+        catch { Log.error(.app, "login agent: register failed (\(why)): \(error.localizedDescription)") }
     }
 
     /// Right after a rebuild launchd can still refuse the new code (EX_CONFIG) for up to a
@@ -519,9 +557,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
     private func reregisterAgent(attempt: Int) {
         let delays: [Double] = [6, 15, 30, 60, 90]
         guard attempt <= delays.count, !agentRepairStopped else { return }
-        try? Self.loginAgent.unregister()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-            try? Self.loginAgent.register()
+        if Self.loginAgent.status != .notRegistered {
+            do { try Self.loginAgent.unregister() }
+            catch { Log.error(.app, "login agent: unregister failed (repair \(attempt)): \(error.localizedDescription)") }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            // Not if the user turned Launch at Login off in this second.
+            guard self?.agentRepairStopped == false else { return }
+            Self.registerAgent("repair \(attempt)")
         }
         guard attempt < delays.count else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + delays[attempt]) { [weak self] in

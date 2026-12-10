@@ -796,6 +796,7 @@ run("BootSessionTests.testSameBootKeepsEverything") { BootSessionTests().testSam
 run("BootSessionTests.testFilesWithoutABootAreKeptAndStamped") { try BootSessionTests().testFilesWithoutABootAreKeptAndStamped() }
 run("QuitRestoreTests.testBuildScriptRestartsWithSIGUSR1AndWaits") { try QuitRestoreTests().testBuildScriptRestartsWithSIGUSR1AndWaits() }
 run("QuitRestoreTests.testHandoverIdentifiesTheNewCopyByPid") { try QuitRestoreTests().testHandoverIdentifiesTheNewCopyByPid() }
+run("QuitRestoreTests.testLaunchAtLoginSurvivesAQuitMidRepair") { try QuitRestoreTests().testLaunchAtLoginSurvivesAQuitMidRepair() }
 run("QuitRestoreTests.testQuitBringsParkedWindowsBack") { try QuitRestoreTests().testQuitBringsParkedWindowsBack() }
 run("ThumbAreaTests.testDefaultIsLeftThird") { ThumbAreaTests().testDefaultIsLeftThird() }
 run("ThumbAreaTests.testRightAreaForLeftHanded") { ThumbAreaTests().testRightAreaForLeftHanded() }
