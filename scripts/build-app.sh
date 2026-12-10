@@ -215,6 +215,10 @@ AGENT_ON=0
 if [[ -x "$DEST/Contents/MacOS/$APP_NAME" ]] && "$DEST/Contents/MacOS/$APP_NAME" --login-status 2>/dev/null | grep -q "login agent: enabled"; then
   AGENT_ON=1
 fi
+# Launch at Login is on but the agent was lost (a quit mid-repair): the opened copy registers it again.
+if [[ "$(defaults read "$BUNDLE_ID" launchAtLogin 2>/dev/null)" == "1" ]]; then
+  AGENT_ON=1
+fi
 if [[ "${1:-}" == "--run" || $AGENT_ON == 1 ]]; then
   # SIGUSR1: clean quit for a restart (keeps parked windows parked); launchd doesn't restart it.
   # Wait until it has really exited: a copy opened while the old one runs just leaves.

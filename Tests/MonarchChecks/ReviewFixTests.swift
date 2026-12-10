@@ -146,6 +146,18 @@ struct QuitRestoreTests {
         expect(!app.contains("runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier"))
     }
 
+    func testLaunchAtLoginSurvivesAQuitMidRepair() throws {
+        // A repair unregisters the agent and registers it a second later; a quit in between
+        // (a rebuild's restart) used to leave it off for good. The wish is kept apart from the
+        // agent, so the next copy and the build script register it again.
+        let app = try source("Sources/Monarch/App/AppDelegate.swift")
+        expect(app.contains("forKey: \"launchAtLogin\""))
+        expect(app.contains("else if Self.loginWanted == true"))
+        expect(app.contains("guard self?.agentRepairStopped == false else { return }"))
+        let script = try source("scripts/build-app.sh")
+        expect(script.contains("defaults read \"$BUNDLE_ID\" launchAtLogin"))
+    }
+
     func testQuitBringsParkedWindowsBack() throws {
         let app = try source("Sources/Monarch/App/AppDelegate.swift")
         expect(app.contains("workspaces.prepareForQuit(keepParked: restarting)"))
