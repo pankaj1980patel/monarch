@@ -32,6 +32,26 @@ struct AppExposeTests {
         expect(AppExposeModel.order(windows: [], mru: [1], minimized: []) == [])
     }
 
+    func testCardsGoByWorkspaceRecentFirstWithinOne() {
+        // Recent order 9, 5, 7, 4, 3, 8; 3 and 8 minimized (from 2 and 1); 4 in the scratchpad.
+        let P = AppExposeModel.Place.init(display:workspace:)
+        let ws: [UInt32: AppExposeModel.Place] = [9: P(0, 3), 5: P(0, 1), 7: P(0, 3), 3: P(0, 2), 8: P(0, 1)]
+        let o = AppExposeModel.byWorkspace([9, 5, 7, 4, 3, 8], place: { ws[$0] }, minimized: [3, 8])
+        expect(o == [5, 9, 7, 4, 8, 3])
+        expect(AppExposeModel.byWorkspace([], place: { _ in P(0, 1) }, minimized: []) == [])
+        // Workspace numbers are per display: this display's cards first, then the other's.
+        let two: [UInt32: AppExposeModel.Place] = [1: P(1, 1), 2: P(0, 2), 3: P(0, 1)]
+        expect(AppExposeModel.byWorkspace([1, 2, 3], place: { two[$0] }, minimized: []) == [3, 2, 1])
+    }
+
+    func testStartsOnTheWindowUsedBeforeLikeCmdTab() {
+        expect(AppExposeModel.start(recent: [4, 7, 2], focused: 4, minimized: []) == 7)
+        expect(AppExposeModel.start(recent: [4, 7, 2], focused: 9, minimized: []) == 4)    // focus is in another app
+        expect(AppExposeModel.start(recent: [4, 7], focused: 4, minimized: [7]) == 4)       // the one before is minimized
+        expect(AppExposeModel.start(recent: [4], focused: 4, minimized: []) == 4)
+        expect(AppExposeModel.start(recent: [], focused: 4, minimized: []) == nil)
+    }
+
     func testAppsForTabAreRecentFirst() {
         let pidOf: [UInt32: Int32] = [1: 100, 2: 200, 3: 100]
         let apps = AppExposeModel.apps(mru: [3, 2, 1], appOf: { pidOf[$0] }, others: [300, 100])

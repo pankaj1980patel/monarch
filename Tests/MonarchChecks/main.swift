@@ -710,6 +710,8 @@ run("AutoArrangeTests.testGroupsPastTheLastFreeWorkspaceShareIt") { AutoArrangeT
 run("AutoArrangeTests.testPlanLeavesArrangedWindowsAlone") { AutoArrangeTests().testPlanLeavesArrangedWindowsAlone() }
 run("AppExposeTests.testSearchMatchesEveryWordAnyCase") { AppExposeTests().testSearchMatchesEveryWordAnyCase() }
 run("AppExposeTests.testOrderIsRecentFirstMinimizedLast") { AppExposeTests().testOrderIsRecentFirstMinimizedLast() }
+run("AppExposeTests.testCardsGoByWorkspaceRecentFirstWithinOne") { AppExposeTests().testCardsGoByWorkspaceRecentFirstWithinOne() }
+run("AppExposeTests.testStartsOnTheWindowUsedBeforeLikeCmdTab") { AppExposeTests().testStartsOnTheWindowUsedBeforeLikeCmdTab() }
 run("AppExposeTests.testAppsForTabAreRecentFirst") { AppExposeTests().testAppsForTabAreRecentFirst() }
 run("AppExposeTests.testLayoutFitsAndIsCentred") { AppExposeTests().testLayoutFitsAndIsCentred() }
 run("AppExposeTests.testArrowKeys") { AppExposeTests().testArrowKeys() }
