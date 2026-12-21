@@ -25,12 +25,13 @@ If you're looking for an alternative to Rectangle, Magnet, Amethyst, yabai, Aero
 | **Auto focus** | Move the mouse to another display and the window you last used there gets focus. Optional: hovering over a window of the same app focuses it. |
 | **Directional focus** | Focus the window to the left, right, above or below. |
 | **Multi-monitor** | Send windows between displays, jump to the other display, and fill a screen without macOS full screen, so the other display stays usable. |
+| **Display brightness** | A slider per connected display in the menu bar menu, and **Auto Brightness** that makes every display follow the Mac's own auto brightness. |
 | **Trackpad gestures** | Swipe with four fingers to change workspace. Swipe up with three for the overview, down with three for App Exposé. A resting thumb or palm is ignored. |
 | **Plain-text config** | One JSON file. Every shortcut can be changed or turned off. The file is checked before it's applied, so a typo never breaks your setup. |
 
 ### Built to stay out of the way
 
-- **Event-driven, no polling:** Carbon hotkeys, Accessibility observers and a listen-only mouse tap. Monarch uses no CPU while you aren't doing anything.
+- **Event-driven, no polling:** Carbon hotkeys, Accessibility observers and a listen-only mouse tap. Monarch uses no CPU while you aren't doing anything. The one exception: while Auto Brightness is on, or a display is dimmed in software, Monarch reads the built-in screen's brightness (and checks the dimmed display's colors) twice a second.
 - **A frozen app can't freeze Monarch:** each app gets its own Accessibility queue with a 0.25 s timeout.
 - **Privacy:** no network access. Only Accessibility is needed. Two things capture windows, both optional and both needing Screen Recording: App Exposé's live window previews (taken only while App Exposé opens, kept only in memory, never saved to disk, and can be turned off with `appExposePreviews`), and the live copy of a pinned window while another app is in front (shown, never stored).
 - **Fails safe:** private APIs (MultitouchSupport, SkyLight focus, Dock notifications) are loaded at runtime and checked. If one is missing on your macOS version, only that feature turns off.
@@ -190,6 +191,18 @@ Windows on no card are listed in a panel along the bottom: minimized windows (wi
 | ⌥ ? (⌥⇧ /) | Show the shortcut sheet |
 | ⌃⌥⇧ R | Reload `config.jsonc` |
 | ⌃⌥⇧ G | Show gesture status and recent swipes |
+
+### Display brightness
+
+The menu bar menu has a brightness slider for every connected display. Each display uses the best way it supports, shown next to its name:
+
+- **Built-in screen and Apple displays:** macOS's own brightness, the same as the brightness keys.
+- **DDC:** monitors that answer DDC/CI (checked when they connect) get their real backlight changed, like the buttons on the monitor.
+- **software dimming:** every other monitor (DDC turned off in the monitor's menu, or an adapter, dock or HDMI port that doesn't pass DDC through). Monarch darkens the picture through the display's color table. It can only go darker than the monitor's own setting, so set the monitor's own brightness to the most you'll want. It never goes fully black: 0% keeps 15% of the picture. macOS puts the picture back when Monarch quits.
+
+**Auto Brightness (follow the Mac):** macOS adjusts the built-in screen to the room's light (System Settings → Displays → "Automatically adjust brightness"), and with this on every other display follows it. Drag a display's slider while it's on to set how much brighter or darker that display stays; the built-in screen's slider (and the brightness keys) moves them all. It needs the built-in screen with its lid open, or an Apple display. Levels and the auto setting are kept across restarts.
+
+Don't run MonitorControl (or another dimming app) at the same time: both would change the same screens. The menu warns when it's running.
 
 ## Trackpad gestures
 
@@ -370,6 +383,8 @@ Monarch doesn't use macOS Spaces. A window on a hidden workspace is moved just o
 **Windows disappeared.** Press ⌥⇧ R to bring back every hidden window.
 
 **It doesn't start at login.** Run `Monarch --login-status`, then `Monarch --register-login`, and allow it under **System Settings → General → Login Items**.
+
+**A monitor's brightness slider only darkens it, or says "software dimming".** The monitor didn't answer DDC. Turn on DDC/CI in the monitor's own menu, or connect it with USB-C / DisplayPort directly instead of through an adapter or dock, then plug it in again. Monarch asks again when it connects.
 
 **Something feels slow.** The **Performance** submenu shows how long each action took. **Copy Report** copies it for a bug report.
 

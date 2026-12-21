@@ -26,6 +26,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
     private lazy var gestures = GestureController(config: config.gestures ?? GestureConfig(), workspaces: workspaces,
                                                   overview: overview, appExpose: appExpose, perf: perf)
     private let sheet = SheetPanel()
+    private lazy var brightness = BrightnessController(displays: displays)
+    /// The open menu's brightness sliders, by display UUID (rebuilt with the menu).
+    private var brightnessRows: [String: BrightnessRow] = [:]
     private lazy var switcher = SwitcherController(engine: engine, displays: displays, autoFocus: autoFocus,
                                                    hotkeys: hotkeys, workspaces: workspaces, perf: perf)
 
@@ -96,7 +99,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
             config.sameAppHover = hover
             saveSetting(["crossScreenFocus": cross, "sameAppHover": hover])
         }
+        brightness.onChange = { [unowned self] in
+            for s in brightness.screens { brightnessRows[s.uuid]?.update(s.level) }
+        }
         displays.onChange = { [unowned self] in
+            brightness.displaysChanged()
             autoFocus.displaysChanged()
             workspaces.displaysChanged()
             dragSnap.displaysChanged()
@@ -158,6 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
             MainActor.assumeIsolated { self.spaceChanged() }
         }
 
+        _ = brightness             // dims the screens kept dimmed, and starts auto brightness
         setUpStatusItem()
         // From the moment the process started (not when this object was made). Window discovery
         // carries on in the background after this, so the name says so.
@@ -165,6 +173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        brightness.stop()
         commandServer.stop()
         hotkeys.unregisterAll()
         SystemSwitcher.setSystemEnabled(true)      // give ⌘Tab back to macOS
@@ -392,6 +401,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
         menu.addItem(gItem)
         if !gestures.conflicts.isEmpty { menu.addItem(info("    ⚠︎ \(gestures.conflicts.count) macOS gesture conflict\(gestures.conflicts.count == 1 ? "" : "s"): see Gestures")) }
 
+        addBrightness(to: menu)
+
         menu.addItem(.separator())
         let perfItem = NSMenuItem(title: "Performance", action: nil, keyEquivalent: "")
         let perfMenu = NSMenu()
@@ -431,6 +442,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
         menu.addItem(.separator())
         menu.addItem(action("Quit Monarch", #selector(NSApplication.terminate(_:)), key: "q"))
     }
+
+    /// A slider per display, then Auto Brightness.
+    private func addBrightness(to menu: NSMenu) {
+        brightness.refreshNativeLevels()
+        brightnessRows = [:]
+        menu.addItem(.separator())
+        let source = brightness.autoSource
+        for s in brightness.screens {
+            var note = s.probing ? "checking DDC…" : s.method == .software ? "software dimming" : s.method == .ddc ? "DDC" : ""
+            if brightness.isAuto, s.uuid != source?.uuid, source != nil { note += note.isEmpty ? "follows \(source!.name)" : ", auto" }
+            let row = BrightnessRow(uuid: s.uuid, name: s.name, note: note, level: s.level) { [unowned self] uuid, v in
+                brightness.setLevel(v, for: uuid)
+            }
+            brightnessRows[s.uuid] = row
+            let item = NSMenuItem()
+            item.view = row
+            menu.addItem(item)
+        }
+        let auto = action("Auto Brightness (follow the Mac)", #selector(toggleAutoBrightness))
+        auto.state = brightness.isAuto ? .on : .off
+        auto.toolTip = "macOS adjusts the built-in screen to the room's light; the other displays follow it. Drag a display's slider to set how much brighter or darker it stays."
+        menu.addItem(auto)
+        if source == nil {
+            auto.isEnabled = false
+            menu.addItem(info("    Needs the built-in screen (lid open) or an Apple display"))
+        }
+        if !NSRunningApplication.runningApplications(withBundleIdentifier: "app.monitorcontrol.MonitorControl").isEmpty {
+            menu.addItem(info("    ⚠︎ MonitorControl is running: it dims the same screens (quit it)"))
+        }
+    }
+
+    @objc private func toggleAutoBrightness() { brightness.setAuto(!brightness.isAuto) }
 
     private func info(_ title: String) -> NSMenuItem {
         let i = NSMenuItem(title: title, action: nil, keyEquivalent: "")

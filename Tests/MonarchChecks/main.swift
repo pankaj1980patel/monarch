@@ -921,3 +921,9 @@ run("ConfigTemplateTests.testTemplateDocumentsEverythingAndRoundTrips") { try Co
 run("ConfigTemplateTests.testCommentedDefaultsFollowTheKeyGrid") { try ConfigTemplateTests().testCommentedDefaultsFollowTheKeyGrid() }
 print("\n\(checks) checks, \(failures) failed")
 exit(failures == 0 ? 0 : 1)
+run("BrightnessTests.testDDCPackets") { BrightnessTests().testDDCPackets() }
+run("BrightnessTests.testDDCReplies") { try BrightnessTests().testDDCReplies() }
+run("BrightnessTests.testAutoFollowsWithOffset") { BrightnessTests().testAutoFollowsWithOffset() }
+run("BrightnessTests.testSoftwareDimmingNeverGoesBlack") { BrightnessTests().testSoftwareDimmingNeverGoesBlack() }
+run("BrightnessTests.testDDCValuesAndSteps") { BrightnessTests().testDDCValuesAndSteps() }
+run("BrightnessTests.testSavedStateRoundTripsAndOldFilesLoad") { try BrightnessTests().testSavedStateRoundTripsAndOldFilesLoad() }
