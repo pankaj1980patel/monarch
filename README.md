@@ -30,6 +30,17 @@ If you're looking for an alternative to Rectangle, Magnet, Amethyst, yabai, Aero
 | **Trackpad gestures** | Swipe with four fingers to change workspace. Swipe up with three for the overview, down with three for App Exposé. A resting thumb or palm is ignored. |
 | **Plain-text config** | One JSON file. Every shortcut can be changed or turned off. The file is checked before it's applied, so a typo never breaks your setup. |
 
+### Just the screenshots, or just the brightness
+
+Two of those features also come as small apps of their own, for when you don't want a window manager:
+
+| App | What it is | Needs |
+|---|---|---|
+| **Monarch Shot** | The screenshot tool: ⌘⇧ X region or window, annotate, copy, save, pin; ⌘⇧ 1 copies text (OCR) or a QR code; scrolling captures. Its menu has every capture mode and its settings (save folder, PNG / JPEG / HEIC, thumbnail, copy on select). | Screen Recording (plus Accessibility for a scrolling capture's ⌘↩ and Auto-scroll) |
+| **Monarch Displays** | A brightness slider per display (macOS, DDC or software dimming), Auto Brightness that follows the Mac, and a ☀ button on the Touch Bar. | Nothing |
+
+They're the same code as in Monarch, so you never need them next to it: while Monarch runs, they leave the menu bar and let Monarch handle the keys and the displays, and they take over again when Monarch quits. Each has Launch at Login in its menu. Monarch Shot's keys can be changed with `defaults write dev.monarch.Shot shortcuts -dict screenshot.region "cmd+shift+x" screenshot.text "cmd+shift+1"` (then quit and reopen it); the other modes (`screenshot.window`, `screenshot.screen`, `screenshot.scroll`, `screenshot.pin`) have no key until you give them one.
+
 ### Built to stay out of the way
 
 - **Event-driven, no polling:** Carbon hotkeys, Accessibility observers and a listen-only mouse tap. Monarch uses no CPU while you aren't doing anything. The one exception: while Auto Brightness is on, or a display is dimmed in software, Monarch reads the built-in screen's brightness (and checks the dimmed display's colors) twice a second.
@@ -45,6 +56,13 @@ If you're looking for an alternative to Rectangle, Magnet, Amethyst, yabai, Aero
 ```sh
 brew tap pankaj1980patel/monarch https://github.com/pankaj1980patel/monarch
 brew install --cask pankaj1980patel/monarch/monarch
+```
+
+Just the screenshots or just the brightness (see [below](#just-the-screenshots-or-just-the-brightness)):
+
+```sh
+brew install --cask pankaj1980patel/monarch/monarch-shot
+brew install --cask pankaj1980patel/monarch/monarch-displays
 ```
 
 Use the full name: Homebrew's own `monarch` cask is a different app (a Spotlight-style launcher).
@@ -434,20 +452,26 @@ git clone https://github.com/pankaj1980patel/monarch.git
 cd monarch
 swift run MonarchChecks        # run the logic checks
 scripts/build-app.sh --run     # build, sign, install to ~/Applications and launch
+scripts/build-app.sh --app shot --run       # Monarch Shot instead (or --app displays)
+scripts/build-app.sh --all --run            # all three
 ```
 
 The build script signs each build with a local self-signed identity, so you don't have to grant Accessibility again after every rebuild.
 
-To make a release zip, run `scripts/build-app.sh --release`. It builds a universal binary (Apple silicon + Intel) and writes `dist/Monarch-<version>.zip`. With an Apple Developer account, set `MONARCH_DEVELOPER_ID` and `MONARCH_NOTARY_PROFILE` to sign it with your Developer ID and notarize it (see the top of the script).
+To make a release zip, run `scripts/build-app.sh --release` (with `--app` or `--all` for the others). It builds a universal binary (Apple silicon + Intel) and writes `dist/Monarch-<version>.zip` (`MonarchShot-…`, `MonarchDisplays-…`). The app icons are drawn by `swift scripts/make-icons.swift` into `Resources/AppIcons`. With an Apple Developer account, set `MONARCH_DEVELOPER_ID` and `MONARCH_NOTARY_PROFILE` to sign it with your Developer ID and notarize it (see the top of the script).
 
 **Project layout:**
 - `Sources/MonarchCore`: pure logic (geometry, layouts, workspaces, gestures, config) with no AppKit, so it can be checked on its own.
-- `Sources/Monarch`: the menu bar app (Accessibility, hotkeys, displays, UI), with one folder per feature in `Features/`.
-- `Tests/MonarchChecks`: checks for MonarchCore.
+- `Sources/MonarchKit`: what every app shares: the log, global shortcuts, the display list, notices, Launch at Login.
+- `Sources/ShotKit`: screenshots (capture, annotate, pin, OCR, scrolling capture), with the pure parts in `Model/`.
+- `Sources/DisplaysKit`: display brightness (macOS, DDC, software dimming, Auto Brightness, the Touch Bar, the menu sliders).
+- `Sources/Monarch`: the window manager app (Accessibility, workspaces, gestures, UI), with one folder per feature in `Features/`. It links ShotKit and DisplaysKit.
+- `Sources/MonarchShot`, `Sources/MonarchDisplays`: the two small apps around ShotKit and DisplaysKit.
+- `Tests/MonarchChecks`: checks for the pure logic.
 
 ## Logs and issue reports
 
-Monarch logs what it does (launch and quit, config, shortcuts that failed to register, workspace switches and windows that couldn't be moved, display changes, gestures) to `~/Library/Logs/Monarch/monarch.log`. The file is kept across restarts and rotates at 1 MB. Window titles are never logged. The same lines go to the system log under `dev.monarch.Monarch`:
+Monarch logs what it does (Monarch Shot and Monarch Displays to `~/Library/Logs/Monarch Shot/monarch-shot.log` and `~/Library/Logs/Monarch Displays/monarch-displays.log`) (launch and quit, config, shortcuts that failed to register, workspace switches and windows that couldn't be moved, display changes, gestures) to `~/Library/Logs/Monarch/monarch.log`. The file is kept across restarts and rotates at 1 MB. Window titles are never logged. The same lines go to the system log under `dev.monarch.Monarch`:
 
 ```sh
 log show --last 1h --predicate 'subsystem == "dev.monarch.Monarch"'

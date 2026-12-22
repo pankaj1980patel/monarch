@@ -1,5 +1,6 @@
 import AppKit
 import MonarchCore
+import MonarchKit
 
 /// Pick each action's key: click its key, press the new combination. Esc cancels, ⌫ clears
 /// (no key), ↺ goes back to the default. A key another action or app shortcut uses is refused

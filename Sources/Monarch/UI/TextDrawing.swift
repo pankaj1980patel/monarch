@@ -1,4 +1,5 @@
 import AppKit
+import MonarchKit
 
 /// One-line text for the overlays' CPU-drawn views (switcher, App Exposé): white at `alpha`
 /// (or `color`), truncated with "…". Paragraph styles are built once per alignment.

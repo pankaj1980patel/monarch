@@ -1,4 +1,5 @@
 import AppKit
+import MonarchKit
 
 /// Opens apps for their shortcuts: app shortcuts (config.jsonc "appShortcuts") and the terminal
 /// actions (app.terminal / app.terminal.newWindow, no default keys; "terminalApp").

@@ -2,6 +2,7 @@ import AppKit
 import MonarchCore
 import QuartzCore
 import Synchronization
+import MonarchKit
 
 /// What swipes do (each gesture does at most one thing):
 /// - four fingers ← / →: next / previous workspace on the screen under the mouse

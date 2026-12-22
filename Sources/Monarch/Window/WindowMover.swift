@@ -1,5 +1,6 @@
 import ApplicationServices
 import MonarchCore
+import MonarchKit
 
 /// Moves and resizes windows as fast as macOS allows. Call on the window's app queue.
 enum WindowMover {

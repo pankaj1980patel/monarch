@@ -1,5 +1,6 @@
 import AppKit
 import MonarchCore
+import MonarchKit
 
 /// ⌘Tab / ⌘` window switcher.
 ///

@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import MonarchCore
+import MonarchKit
 
 /// Listens on a Unix socket in the app's support folder (folder 700, socket 600, and the peer's
 /// uid must be ours) for the `monarch` command. Event driven: a dispatch source wakes on a

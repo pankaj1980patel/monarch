@@ -1,5 +1,6 @@
 import AppKit
 import MonarchCore
+import MonarchKit
 
 /// The custom Mission Control: every display shows its own workspaces as cards listing their
 /// windows, plus a "+" card for the next empty workspace.

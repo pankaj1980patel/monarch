@@ -1,5 +1,6 @@
 import AppKit
 import MonarchCore
+import MonarchKit
 
 // The commands: switch, send, gather, arrange, place.
 extension WorkspaceManager {

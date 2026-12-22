@@ -1,5 +1,6 @@
 import AppKit
 import MonarchCore
+import MonarchKit
 
 /// The workspace indicator near the bottom of a screen: 1–9 and 0 (10), active filled blue, used bright,
 /// empty dim, a green ring on the target of ⌥⇧ N. The blue highlight glides from the old

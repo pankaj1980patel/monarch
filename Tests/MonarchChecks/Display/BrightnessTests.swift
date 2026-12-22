@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import MonarchCore
+import DisplaysKit
 
 /// Display brightness: DDC packets, auto mode's follow rule, software dimming and saved state.
 struct BrightnessTests {

@@ -1,5 +1,6 @@
 import AppKit
 import MonarchCore
+import MonarchKit
 
 // Window moves: parking and restoring on the apps' own queues.
 extension WorkspaceManager {

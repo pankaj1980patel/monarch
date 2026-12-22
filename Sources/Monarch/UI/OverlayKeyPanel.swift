@@ -1,4 +1,5 @@
 import AppKit
+import MonarchKit
 
 /// The panel behind Monarch's full-screen overlays (overview, App Exposé) and its sheets:
 /// borderless panels can't normally become key; this one can, without activating Monarch, so

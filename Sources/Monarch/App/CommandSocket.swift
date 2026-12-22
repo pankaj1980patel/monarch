@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import MonarchKit
 
 /// Where the running app listens for the `monarch` command.
 enum CommandSocket {

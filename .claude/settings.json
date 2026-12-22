@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(scripts/build-app.sh --run)",
+      "Bash(tail -n 15 ~/Library/Logs/Monarch/monarch.log)",
+      "Read(//Users/pankajpatel/Library/Logs/Monarch/**)",
+      "Bash(python3 -)",
+      "Bash(python3 /private/tmp/claude-501/s/955525322792/scratchpad/units.py Sources/Monarch/Features/Workspaces/WorkspaceManager.swift)"
+    ]
+  }
+}

@@ -1,4 +1,5 @@
 import AppKit
+import MonarchKit
 
 /// App icons for the switcher and the overview, one shared cache.
 ///

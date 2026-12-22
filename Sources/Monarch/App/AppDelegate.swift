@@ -2,6 +2,9 @@ import AppKit
 import ApplicationServices
 import MonarchCore
 import ServiceManagement
+import MonarchKit
+import ShotKit
+import DisplaysKit
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SettingsHost {
@@ -28,14 +31,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
     private lazy var brightness = BrightnessController(displays: displays)
     private lazy var brightnessBar = BrightnessTouchBar(brightness: brightness)
     /// Screenshots: built at launch so the overlay is ready the moment its key is pressed.
-    private lazy var screenshots = ScreenshotController(
-        settings: screenshotSettings, annotations: Annotator(),
-        pinner: ShotPinner(notice: { [unowned self] in toast.show($0, seconds: 1.6) }),
-        text: ShotTextRecognizer(), scroll: ScrollCapture(notice: { [unowned self] in toast.show($0, seconds: 1.6) }),
+    private lazy var screenshots = ScreenshotController.standard(
+        settings: screenshotSettings,
         notice: { [unowned self] in toast.show($0, seconds: 1.6) },
         record: { [unowned self] name, ms in perf.stats.record(name, ms: ms) })
-    /// The open menu's brightness sliders, by display UUID (rebuilt with the menu).
-    private var brightnessRows: [String: BrightnessRow] = [:]
+    private lazy var brightnessMenu = BrightnessMenu(brightness: brightness)
     private lazy var switcher = SwitcherController(engine: engine, displays: displays, autoFocus: autoFocus,
                                                    hotkeys: hotkeys, workspaces: workspaces, perf: perf)
 
@@ -122,7 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
             saveSetting(["crossScreenFocus": cross, "sameAppHover": hover])
         }
         brightness.onChange = { [unowned self] in
-            for s in brightness.screens { brightnessRows[s.uuid]?.update(s.level) }
+            brightnessMenu.update()
             brightnessBar.refresh()
         }
         displays.onChange = { [unowned self] in
@@ -310,7 +310,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
         hotkeys.registerExtras(config.gridExtras())
         for e in hotkeys.extraRegistrations where !e.ok { Log.error(.hotkeys, "left-hand key \(e.shortcut) for \(e.action.rawValue) is taken by another app") }
         logRegistrations()
+        // Monarch Shot lets go of its screenshot keys when it sees Monarch start, which can be a
+        // moment after Monarch registered its own: try those again once it has.
+        let shotKeysTaken = hotkeys.registrations.contains { $0.key.isScreenshotAction && !$0.value.ok }
+        if shotKeysTaken, !shotKeysRetried, !NSRunningApplication.runningApplications(withBundleIdentifier: "dev.monarch.Shot").isEmpty {
+            shotKeysRetried = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                MainActor.assumeIsolated { self?.applyBindings() }
+            }
+        }
     }
+    /// The one retry above has been made (Monarch Shot may really be holding the keys).
+    private var shotKeysRetried = false
 
     /// After a Space change: with `fullScreen: "fill"`, a window that just went full screen is
     /// filled instead. Checked again a little later in case the focus hadn't moved yet (the
@@ -431,7 +442,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
         menu.addItem(gItem)
         if !gestures.conflicts.isEmpty { menu.addItem(info("    ⚠︎ \(gestures.conflicts.count) macOS gesture conflict\(gestures.conflicts.count == 1 ? "" : "s"): see Gestures")) }
 
-        addBrightness(to: menu)
+        menu.addItem(.separator())
+        brightnessMenu.add(to: menu)
 
         menu.addItem(.separator())
         let perfItem = NSMenuItem(title: "Performance", action: nil, keyEquivalent: "")
@@ -472,36 +484,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
         menu.addItem(action("Reload Configuration", #selector(reloadConfig)))
         menu.addItem(.separator())
         menu.addItem(action("Quit Monarch", #selector(NSApplication.terminate(_:)), key: "q"))
-    }
-
-    /// A slider per display, then Auto Brightness.
-    private func addBrightness(to menu: NSMenu) {
-        brightness.refreshNativeLevels()
-        brightnessRows = [:]
-        menu.addItem(.separator())
-        let source = brightness.autoSource
-        for s in brightness.screens {
-            var note = s.probing ? "checking DDC…" : s.method == .software ? "software dimming" : s.method == .ddc ? "DDC" : ""
-            if brightness.isAuto, s.uuid != source?.uuid, source != nil { note += note.isEmpty ? "follows \(source!.name)" : ", auto" }
-            let row = BrightnessRow(uuid: s.uuid, name: s.name, note: note, level: s.level) { [unowned self] uuid, v in
-                brightness.setLevel(v, for: uuid)
-            }
-            brightnessRows[s.uuid] = row
-            let item = NSMenuItem()
-            item.view = row
-            menu.addItem(item)
-        }
-        let auto = action("Auto Brightness (follow the Mac)", #selector(toggleAutoBrightness))
-        auto.state = brightness.isAuto ? .on : .off
-        auto.toolTip = "macOS adjusts the built-in screen to the room's light; the other displays follow it. Drag a display's slider to set how much brighter or darker it stays."
-        menu.addItem(auto)
-        if source == nil {
-            auto.isEnabled = false
-            menu.addItem(info("    Needs the built-in screen (lid open) or an Apple display"))
-        }
-        if !NSRunningApplication.runningApplications(withBundleIdentifier: "app.monitorcontrol.MonitorControl").isEmpty {
-            menu.addItem(info("    ⚠︎ MonitorControl is running: it dims the same screens (quit it)"))
-        }
     }
 
     // MARK: Screenshots
@@ -561,8 +543,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
             NSWorkspace.shared.open(u)
         }
     }
-
-    @objc private func toggleAutoBrightness() { brightness.setAuto(!brightness.isAuto) }
 
     private func info(_ title: String) -> NSMenuItem {
         let i = NSMenuItem(title: title, action: nil, keyEquivalent: "")

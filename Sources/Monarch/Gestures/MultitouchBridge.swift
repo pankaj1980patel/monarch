@@ -2,6 +2,7 @@ import Foundation
 import IOKit
 import MonarchCore
 import Synchronization
+import MonarchKit
 
 /// Raw trackpad touches from Apple's private MultitouchSupport framework.
 ///

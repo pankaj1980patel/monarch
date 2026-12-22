@@ -1,5 +1,6 @@
 import AppKit
 import ScreenCaptureKit
+import MonarchKit
 
 /// Live window pictures for App Exposé, from ScreenCaptureKit.
 ///

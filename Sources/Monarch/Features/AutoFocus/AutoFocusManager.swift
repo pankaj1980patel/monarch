@@ -1,5 +1,6 @@
 import AppKit
 import MonarchCore
+import MonarchKit
 
 /// Cross-screen focus, same-app hover focus, ⌥ G and directional focus.
 ///

@@ -3,6 +3,7 @@ import CoreMedia
 import MonarchCore
 import ScreenCaptureKit
 import Synchronization
+import MonarchKit
 
 /// The capture stream behind one copy (see `PinOverlay`), off the main thread.
 final class PinStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {

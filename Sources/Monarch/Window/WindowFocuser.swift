@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Synchronization
+import MonarchKit
 
 /// Focuses exactly one window, without bringing the app's other windows forward.
 ///

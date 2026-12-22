@@ -1,5 +1,6 @@
 import CoreGraphics
 import MonarchCore
+import ShotKit
 
 /// Screenshot pins: zoom around the cursor, scroll factor and opacity.
 struct PinZoomTests {

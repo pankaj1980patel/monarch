@@ -1,5 +1,6 @@
 import AppKit
 import MonarchCore
+import MonarchKit
 
 // Showing a picked window, and bringing stranded or parked windows back.
 extension WorkspaceManager {

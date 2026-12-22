@@ -4,6 +4,11 @@ All notable changes to Monarch are listed here. Versions follow [semantic versio
 
 ## [Unreleased]
 
+### Added
+- **Monarch Shot and Monarch Displays:** the screenshot tool and the display brightness controls as small menu bar apps of their own, for use without the window manager. Same code as in Monarch (now the ShotKit and DisplaysKit libraries); while Monarch runs they leave the menu bar and let it handle the keys and displays, and take over again when it quits. Each has Launch at Login, its own log and its own settings.
+- App icons for all three apps.
+- `scripts/build-app.sh --app shot|displays` and `--all`.
+
 ### Changed
 - App Exposé: cards are sorted by workspace (most recent first within one, minimized last); the selection still starts on the window used before the current one.
 - **Settings are in `config.jsonc`** (JSON with comments, read as JSON5; it replaces `config.json`, which isn't read any more), written with every setting in it: the ones you use are normal entries, the rest are commented out (`//`) with their default, and a comment above each lists what it accepts. `"bindings"` lists every action with its default key. Errors name the line; NaN and Infinity are refused. Monarch's own writes (Settings, Shortcuts, menu toggles) change only the entries they set, so your comments and layout stay; the previous file is kept as `config.jsonc.bak`, and a symlinked `config.jsonc` stays a symlink.

@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import MonarchCore
+import MonarchKit
 
 /// `monarch <command>`: the app's own binary acting as a client of the running copy over its
 /// socket. Runs before anything else in main.swift and always exits: it never creates an

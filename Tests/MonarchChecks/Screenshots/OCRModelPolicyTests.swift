@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import MonarchCore
+import ShotKit
 
 /// When to give up Vision's newest text model.
 struct OCRModelPolicyTests {

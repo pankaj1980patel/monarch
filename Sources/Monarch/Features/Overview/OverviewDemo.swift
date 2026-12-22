@@ -1,5 +1,6 @@
 import AppKit
 import MonarchCore
+import MonarchKit
 
 // MARK: - Demo render (README screenshot)
 

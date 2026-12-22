@@ -1,9 +1,11 @@
 #!/bin/zsh
-# Builds Monarch.app (release) and installs it to ~/Applications.
+# Builds an app (release) and installs it to ~/Applications.
 #
-#   scripts/build-app.sh            build + install
+#   scripts/build-app.sh            build + install Monarch.app
 #   scripts/build-app.sh --run      build + install + (re)launch
 #   scripts/build-app.sh --release  universal (arm64 + x86_64) build, zipped to dist/, not installed
+#   --app shot | displays           Monarch Shot.app / Monarch Displays.app instead (default: monarch)
+#   --all                           all three apps, one after the other (with --run or --release)
 #
 # Signing: macOS ties the Accessibility grant to the app's code signature. An ad-hoc
 # signature changes on every build, which would make you re-grant Accessibility each
@@ -22,24 +24,44 @@
 set -euo pipefail
 
 ROOT=${0:A:h:h}
-APP_NAME=Monarch
-BUNDLE_ID=dev.monarch.Monarch
+RELEASE=0 RUN=0 APP=monarch ALL=0
+while (( $# )); do
+  case "$1" in
+    --release) RELEASE=1 ;;
+    --run) RUN=1 ;;
+    --app) APP="${2:?--app needs monarch, shot or displays}"; shift ;;
+    --all) ALL=1 ;;
+    *) echo "unknown option: $1"; exit 2 ;;
+  esac
+  shift
+done
+if (( ALL )); then
+  flags=(); (( RELEASE )) && flags+=(--release); (( RUN )) && flags+=(--run)
+  for a in monarch shot displays; do "$0" --app "$a" "${flags[@]}"; done
+  exit 0
+fi
+
+# PRODUCT: the SwiftPM executable (and the bundle's executable). APP_NAME: the .app's name.
+case "$APP" in
+  monarch)  PRODUCT=Monarch         APP_NAME="Monarch"          BUNDLE_ID=dev.monarch.Monarch ;;
+  shot)     PRODUCT=MonarchShot     APP_NAME="Monarch Shot"     BUNDLE_ID=dev.monarch.Shot ;;
+  displays) PRODUCT=MonarchDisplays APP_NAME="Monarch Displays" BUNDLE_ID=dev.monarch.Displays ;;
+  *) echo "unknown app: $APP (monarch, shot or displays)"; exit 2 ;;
+esac
 VERSION=0.1.0
 DEST="$HOME/Applications/$APP_NAME.app"
+# Monarch's folder holds the signing keychain all three apps are signed with.
 SUPPORT="$HOME/Library/Application Support/Monarch"
 KEYCHAIN="$SUPPORT/signing.keychain-db"
 KEYPASS_FILE="$SUPPORT/signing.pass"
 IDENTITY="Monarch Local Signing"
 SIGNING_BACKUP="${MONARCH_SIGNING_BACKUP:-$HOME/Documents/Work/secrets/monarch/macos-codesign}"
 
-RELEASE=0
-[[ "${1:-}" == "--release" ]] && RELEASE=1
-
 cd "$ROOT"
 # A failed build must stop here: otherwise the previous binary would be signed and installed
 # as if it were new.
 build() {   # build [triple]: builds the app, prints nothing on success but warnings
-  local args=(-c release --product "$APP_NAME")
+  local args=(-c release --product "$PRODUCT")
   [[ -n "${1:-}" ]] && args+=(--triple "$1")
   echo "→ swift build ${args[*]}"
   local log; log="$(mktemp -t monarch-build)"
@@ -54,15 +76,15 @@ build() {   # build [triple]: builds the app, prints nothing on success but warn
 }
 if (( RELEASE )); then
   # Two single-architecture builds joined with lipo: a multi-arch `swift build` needs Xcode.
-  BIN="$(mktemp -d)/$APP_NAME"
+  BIN="$(mktemp -d)/$PRODUCT"
   for triple in arm64-apple-macosx15.0 x86_64-apple-macosx15.0; do build "$triple"; done
   lipo -create -output "$BIN" \
-    "$(swift build -c release --triple arm64-apple-macosx15.0 --show-bin-path)/$APP_NAME" \
-    "$(swift build -c release --triple x86_64-apple-macosx15.0 --show-bin-path)/$APP_NAME"
+    "$(swift build -c release --triple arm64-apple-macosx15.0 --show-bin-path)/$PRODUCT" \
+    "$(swift build -c release --triple x86_64-apple-macosx15.0 --show-bin-path)/$PRODUCT"
   echo "→ universal binary: $(lipo -archs "$BIN")"
 else
   build
-  BIN="$(swift build -c release --show-bin-path)/$APP_NAME"
+  BIN="$(swift build -c release --show-bin-path)/$PRODUCT"
 fi
 [[ -x "$BIN" ]] || { echo "build failed: no binary"; exit 1; }
 
@@ -113,10 +135,12 @@ EOF
 
 # --- bundle ----------------------------------------------------------------------
 echo "→ assembling $APP_NAME.app"
-STAGE=$(mktemp -d)/$APP_NAME.app
-mkdir -p "$STAGE/Contents/MacOS" "$STAGE/Contents/Resources" "$STAGE/Contents/Library/LaunchAgents"
-cp "$BIN" "$STAGE/Contents/MacOS/$APP_NAME"
-strip -x "$STAGE/Contents/MacOS/$APP_NAME"
+STAGE="$(mktemp -d)/$APP_NAME.app"
+mkdir -p "$STAGE/Contents/MacOS" "$STAGE/Contents/Resources"
+cp "$BIN" "$STAGE/Contents/MacOS/$PRODUCT"
+strip -x "$STAGE/Contents/MacOS/$PRODUCT"
+# The app icon (scripts/make-icons.swift draws them).
+cp "$ROOT/Resources/AppIcons/$PRODUCT.icns" "$STAGE/Contents/Resources/AppIcon.icns"
 # The commit this build is from, for logs and diagnostics reports ("-dirty": uncommitted changes).
 COMMIT=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)
 if [[ "$COMMIT" != unknown ]] && ! git -C "$ROOT" diff --quiet HEAD -- Sources Package.swift 2>/dev/null; then COMMIT="$COMMIT-dirty"; fi
@@ -128,7 +152,8 @@ cat > "$STAGE/Contents/Info.plist" <<EOF
   <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
   <key>CFBundleName</key><string>$APP_NAME</string>
   <key>CFBundleDisplayName</key><string>$APP_NAME</string>
-  <key>CFBundleExecutable</key><string>$APP_NAME</string>
+  <key>CFBundleExecutable</key><string>$PRODUCT</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$(date +%Y%m%d%H%M)</string>
@@ -140,15 +165,18 @@ cat > "$STAGE/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-# Launch agent: starts Monarch at login and restarts it after a crash, not after Quit.
-# Registered from the app's menu (Launch at Login) with SMAppService.
+# Launch agent (Monarch only): starts Monarch at login and restarts it after a crash, not
+# after Quit. Registered from the app's menu (Launch at Login) with SMAppService. Monarch Shot
+# and Monarch Displays are plain login items (SMAppService.mainApp).
+if [[ "$APP" == monarch ]]; then
+mkdir -p "$STAGE/Contents/Library/LaunchAgents"
 cat > "$STAGE/Contents/Library/LaunchAgents/$BUNDLE_ID.agent.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>Label</key><string>$BUNDLE_ID.agent</string>
-  <key>BundleProgram</key><string>Contents/MacOS/$APP_NAME</string>
+  <key>BundleProgram</key><string>Contents/MacOS/$PRODUCT</string>
   <key>AssociatedBundleIdentifiers</key><array><string>$BUNDLE_ID</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
@@ -158,10 +186,11 @@ cat > "$STAGE/Contents/Library/LaunchAgents/$BUNDLE_ID.agent.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+fi
 
 if (( RELEASE )); then
   mkdir -p "$ROOT/dist"
-  ZIP="$ROOT/dist/$APP_NAME-$VERSION.zip"
+  ZIP="$ROOT/dist/$PRODUCT-$VERSION.zip"
   rm -f "$ZIP"
   if [[ -n "${MONARCH_DEVELOPER_ID:-}" ]]; then
     codesign --force --options runtime --timestamp --sign "$MONARCH_DEVELOPER_ID" --identifier "$BUNDLE_ID" "$STAGE"
@@ -213,19 +242,23 @@ fi
 # --- install ---------------------------------------------------------------------
 # Is Launch at Login (the login agent) on? Asked of the installed copy, before replacing it.
 AGENT_ON=0
-if [[ -x "$DEST/Contents/MacOS/$APP_NAME" ]] && "$DEST/Contents/MacOS/$APP_NAME" --login-status 2>/dev/null | grep -q "login agent: enabled"; then
-  AGENT_ON=1
+if [[ "$APP" == monarch ]]; then
+  if [[ -x "$DEST/Contents/MacOS/$PRODUCT" ]] && "$DEST/Contents/MacOS/$PRODUCT" --login-status 2>/dev/null | grep -q "login agent: enabled"; then
+    AGENT_ON=1
+  fi
+  # A repair was cut off between unregister and register (a quit in that second): the opened
+  # copy finishes it. Not otherwise: an agent switched off stays off.
+  if [[ "$(defaults read "$BUNDLE_ID" loginRepairPending 2>/dev/null)" == "1" ]]; then
+    AGENT_ON=1
+  fi
 fi
-# A repair was cut off between unregister and register (a quit in that second): the opened
-# copy finishes it. Not otherwise: an agent switched off stays off.
-if [[ "$(defaults read "$BUNDLE_ID" loginRepairPending 2>/dev/null)" == "1" ]]; then
-  AGENT_ON=1
-fi
-if [[ "${1:-}" == "--run" || $AGENT_ON == 1 ]]; then
-  # SIGUSR1: clean quit for a restart (keeps parked windows parked); launchd doesn't restart it.
-  # Wait until it has really exited: a copy opened while the old one runs just leaves.
-  if pkill -USR1 -x "$APP_NAME" 2>/dev/null; then
-    for _ in $(seq 1 50); do pgrep -x "$APP_NAME" >/dev/null || break; sleep 0.1; done
+if (( RUN )) || [[ $AGENT_ON == 1 ]]; then
+  # Monarch: SIGUSR1, a clean quit for a restart (keeps parked windows parked); launchd doesn't
+  # restart it. The others: SIGTERM, a normal quit. Wait until it has really exited: a copy
+  # opened while the old one runs just leaves.
+  signal=TERM; [[ "$APP" == monarch ]] && signal=USR1
+  if pkill -$signal -x "$PRODUCT" 2>/dev/null; then
+    for _ in $(seq 1 50); do pgrep -x "$PRODUCT" >/dev/null || break; sleep 0.1; done
   fi
 fi
 mkdir -p "$HOME/Applications"
@@ -240,7 +273,7 @@ fi
 echo "→ installed $DEST ($(du -sh "$DEST" | cut -f1))"
 codesign -dr - "$DEST" 2>&1 | sed -n 's/^designated => /  designated requirement: /p'
 
-if [[ $AGENT_ON == 1 || "${1:-}" == "--run" ]]; then
+if [[ $AGENT_ON == 1 ]] || (( RUN )); then
   # With Launch at Login on, the opened copy registers the login agent again (launchd pins the
   # agent to the code it was registered with and won't start a rebuilt one until then); the
   # agent's copy then starts from the new build and takes over, so crash restarts stay on.

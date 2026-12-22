@@ -1,5 +1,6 @@
 import Foundation
 import MonarchCore
+import MonarchKit
 
 /// Reads and writes ~/Library/Application Support/Monarch/config.jsonc.
 enum ConfigurationStore {

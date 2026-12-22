@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import MonarchCore
+import ShotKit
 
 extension ScrollStitcher {
     /// A frame given as a plain array (rows of `width` pixels).

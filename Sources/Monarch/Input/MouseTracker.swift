@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import MonarchCore
 import Synchronization
+import MonarchKit
 
 /// Listen-only mouse tap on its own thread.
 ///

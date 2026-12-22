@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
 import MonarchCore
+import MonarchKit
 
 /// What the Dock is showing, as the Dock itself reports it through Accessibility.
 ///

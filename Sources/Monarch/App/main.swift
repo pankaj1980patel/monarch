@@ -1,5 +1,7 @@
 import AppKit
 import ServiceManagement
+import MonarchKit
+import ShotKit
 
 /// The launch agent that starts Monarch at login and restarts it if it crashes
 /// (Contents/Library/LaunchAgents in the bundle, registered with SMAppService).

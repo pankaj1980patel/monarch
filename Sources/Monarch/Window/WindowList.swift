@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import MonarchKit
 
 /// The window server's window list, read straight from the CFArray / CFDictionary it returns:
 /// only the two or three keys needed per window, nothing converted to Swift dictionaries

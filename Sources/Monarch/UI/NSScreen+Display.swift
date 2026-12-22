@@ -1,4 +1,5 @@
 import AppKit
+import MonarchKit
 
 extension NSScreen {
     /// The screen of the display with this CoreGraphics id (Cocoa coordinates, bottom-left origin).

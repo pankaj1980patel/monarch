@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Synchronization
 import MonarchCore
+import MonarchKit
 
 /// What the window engine knows about one window. Kept on the main actor.
 struct ManagedWindow: Sendable, Equatable {

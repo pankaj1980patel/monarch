@@ -39,6 +39,46 @@
       "target": "MonarchChecks",
       "configuration": "release",
       "preLaunchTask": "swift: Build Release MonarchChecks"
+    },
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:monarch}",
+      "name": "Debug MonarchShot",
+      "target": "MonarchShot",
+      "configuration": "debug",
+      "preLaunchTask": "swift: Build Debug MonarchShot"
+    },
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:monarch}",
+      "name": "Release MonarchShot",
+      "target": "MonarchShot",
+      "configuration": "release",
+      "preLaunchTask": "swift: Build Release MonarchShot"
+    },
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:monarch}",
+      "name": "Debug MonarchDisplays",
+      "target": "MonarchDisplays",
+      "configuration": "debug",
+      "preLaunchTask": "swift: Build Debug MonarchDisplays"
+    },
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:monarch}",
+      "name": "Release MonarchDisplays",
+      "target": "MonarchDisplays",
+      "configuration": "release",
+      "preLaunchTask": "swift: Build Release MonarchDisplays"
     }
   ]
 }

@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import MonarchKit
 
 /// Accessibility permission. macOS posts a distributed notification when any app's
 /// Accessibility trust changes, so we wait for that instead of polling.

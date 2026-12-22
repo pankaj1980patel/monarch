@@ -2,6 +2,7 @@ import AppKit
 import CoreMedia
 import MonarchCore
 import ScreenCaptureKit
+import MonarchKit
 
 /// Pinned windows stay above the others the one way macOS allows for another app's window
 /// (approach from WindowPin, public domain): Monarch shows a live copy of the window in a

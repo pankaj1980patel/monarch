@@ -16,7 +16,7 @@ struct BuildScriptTests {
         expect(!buildLines.isEmpty)
         expect(buildLines.allSatisfy { $0.hasPrefix("if ! swift build") && !$0.contains("|| true") && !$0.contains("| grep") })
         // It builds the app product, and a failure ends the script before anything is installed.
-        expect(script.contains("--product \"$APP_NAME\""))
+        expect(script.contains("--product \"$PRODUCT\""))
         if let fail = lines.firstIndex(of: "echo \"build failed: nothing installed\"") {
             expect(lines[fail...].prefix(4).contains("exit 1"))
         } else { expect(false) }

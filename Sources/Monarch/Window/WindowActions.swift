@@ -1,4 +1,5 @@
 import AppKit
+import MonarchKit
 
 /// Close, minimize and quit for a window picked in ⌘Tab or the overview. Each asks the app
 /// (on its queue) and beeps when it can't: no close button, can't be minimized, an app that

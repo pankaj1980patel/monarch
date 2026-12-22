@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import MonarchCore
+import ShotKit
 
 /// The screenshot overlay's maths: drag rects, display coordinates, pixel crops, placement, names.
 struct CaptureGeometryTests {

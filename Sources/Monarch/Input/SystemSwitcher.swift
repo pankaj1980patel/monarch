@@ -1,5 +1,6 @@
 import Foundation
 import MonarchCore
+import MonarchKit
 
 /// Turns macOS's own ⌘Tab / ⌘⇧Tab / ⌘` shortcuts off while Monarch owns them, so the
 /// combos reach Monarch's ordinary Carbon hotkeys and no keyboard event tap is needed.

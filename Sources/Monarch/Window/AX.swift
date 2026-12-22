@@ -1,5 +1,6 @@
 import ApplicationServices
 import CoreGraphics
+import MonarchKit
 
 /// Private but long-stable call (used by AltTab, Rectangle, AeroSpace) that maps an
 /// AX window element to its WindowServer ID. One lookup per window, then cached.

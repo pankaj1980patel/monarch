@@ -1,5 +1,6 @@
 import AppKit
 import MonarchCore
+import MonarchKit
 
 /// Nine independent workspaces per display, i3 style, without macOS Spaces.
 ///

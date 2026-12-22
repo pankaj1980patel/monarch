@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import MonarchCore
+import ShotKit
 
 /// Text recognition: laying recognized items out as text (reading order, paragraphs, columns).
 struct TextLayoutTests {

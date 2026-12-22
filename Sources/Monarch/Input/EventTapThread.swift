@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import Synchronization
+import MonarchKit
 
 /// An event tap that runs on a thread of its own, so a busy main thread never delays the events
 /// it filters. One place for what every tap here needs: creating it on that thread and waiting

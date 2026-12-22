@@ -1,5 +1,6 @@
 import AppKit
 import MonarchCore
+import MonarchKit
 
 /// Right-click on a window's title bar: a small menu to pin the window on its workspace or on
 /// every workspace (see `Pin`).

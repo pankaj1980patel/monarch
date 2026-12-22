@@ -1,5 +1,6 @@
 import AppKit
 import MonarchCore
+import MonarchKit
 
 // The scratchpad window.
 extension WorkspaceManager {

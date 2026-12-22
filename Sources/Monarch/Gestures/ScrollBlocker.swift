@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import MonarchCore
 import Synchronization
+import MonarchKit
 
 /// Suppresses trackpad scrolling while a three- or four-finger swipe is under way (rules in
 /// `ScrollGuard`). The touch callback reports frames; an event tap for scroll events only,

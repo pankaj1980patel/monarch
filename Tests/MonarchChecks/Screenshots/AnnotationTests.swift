@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import MonarchCore
+import ShotKit
 
 /// Screenshot annotations: model, hit testing, shift constraints, arrowheads, freehand, undo.
 struct AnnotationTests {

@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import MonarchCore
+import ShotKit
 
 /// Selecting recognized text in place: reading order, carets, words, rows and highlights.
 struct SelectableTextTests {

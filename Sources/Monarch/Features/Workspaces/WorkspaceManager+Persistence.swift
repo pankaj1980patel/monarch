@@ -1,5 +1,6 @@
 import AppKit
 import MonarchCore
+import MonarchKit
 
 // Saved state: loading and the background writer.
 extension WorkspaceManager {

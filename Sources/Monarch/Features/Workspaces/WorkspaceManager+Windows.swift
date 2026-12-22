@@ -1,5 +1,6 @@
 import AppKit
 import MonarchCore
+import MonarchKit
 
 // Window lookups shared by the operations.
 extension WorkspaceManager {

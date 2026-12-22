@@ -1,4 +1,5 @@
 import Foundation
+import MonarchKit
 
 /// ~/Library/Application Support/Monarch: config.jsonc, the command socket, the log. The build
 /// script and the Homebrew cask's zap use the same folder.

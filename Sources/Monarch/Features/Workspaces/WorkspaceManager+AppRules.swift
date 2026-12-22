@@ -1,5 +1,6 @@
 import AppKit
 import MonarchCore
+import MonarchKit
 
 // App rules (ignore, place on a workspace).
 extension WorkspaceManager {

@@ -1,5 +1,6 @@
 import AppKit
 import MonarchCore
+import MonarchKit
 
 /// What the settings window needs from the app (implemented by AppDelegate).
 @MainActor

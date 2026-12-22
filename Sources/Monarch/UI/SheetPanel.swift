@@ -1,5 +1,6 @@
 import AppKit
 import MonarchCore
+import MonarchKit
 
 /// A two-column sheet in the middle of the screen under the mouse: the shortcut help (⌥ ?)
 /// and the gesture status (⌃⌥⇧ G). The text shrinks until it fits, so it works on the
