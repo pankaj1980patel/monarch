@@ -102,15 +102,18 @@ brew install --cask pankaj1980patel/monarch/monarch-displays   <span class="comm
     <tr><td><code>monarch-displays</code></td><td>Monarch Displays: brightness sliders for every display, and Auto Brightness. No permissions.</td></tr>
   </table>
   <p>Monarch already includes screenshots and brightness. Monarch Shot and Monarch Displays are for when you don't want the window manager; installed next to Monarch, they stay out of the way while it runs. Allow each permission in System Settings → Privacy &amp; Security.</p>
-  <p>The apps aren't notarized yet. If macOS refuses to open one, run this (with <code>Monarch Shot.app</code> or <code>Monarch Displays.app</code> for the others):</p>
-  <pre><code>xattr -dr com.apple.quarantine "/Applications/Monarch.app"</code></pre>
-  <p>To update or remove one (the same works for <code>monarch-shot</code> and <code>monarch-displays</code>):</p>
-  <pre><code>brew upgrade --cask pankaj1980patel/monarch/monarch
-brew uninstall --cask pankaj1980patel/monarch/monarch
-brew uninstall --cask --zap pankaj1980patel/monarch/monarch    <span class="comment"># also removes settings, caches and logs</span></code></pre>
+  <p>Apps installed with Homebrew open without macOS's "could not verify" warning: they aren't notarized by Apple yet, so the casks clear the "downloaded from the internet" mark that warning checks.</p>
+  <p>To update all of them, run <code>brew upgrade --cask</code>. To uninstall:</p>
+  <pre><code>brew uninstall --cask pankaj1980patel/monarch/monarch
+brew uninstall --cask pankaj1980patel/monarch/monarch-shot
+brew uninstall --cask pankaj1980patel/monarch/monarch-displays</code></pre>
+  <p>Add <code>--zap</code> to also delete the app's settings, caches and logs (for Monarch that includes your <code>config.jsonc</code>). To remove the tap too:</p>
+  <pre><code>brew untrust pankaj1980patel/monarch
+brew untap pankaj1980patel/monarch</code></pre>
+  <p>Installed without Homebrew? The <a href="https://github.com/pankaj1980patel/monarch#uninstall">README</a> lists the files each app keeps.</p>
 
   <h2>Get started</h2>
-  <p>Without Homebrew: download, move <code>Monarch.app</code> to Applications, right-click it and choose <strong>Open</strong> the first time, then allow it under Privacy &amp; Security → Accessibility. Press <code>⌥⇧ /</code> to see every shortcut.</p>
+  <p>Without Homebrew: download, move <code>Monarch.app</code> to Applications and open it. The app isn't notarized by Apple yet, so the first time macOS says it "could not verify" Monarch: click <strong>Done</strong>, then <strong>Open Anyway</strong> in System Settings → Privacy &amp; Security (or run <code>xattr -dr com.apple.quarantine /Applications/Monarch.app</code>). Then allow it under Privacy &amp; Security → Accessibility. Press <code>⌥⇧ /</code> to see every shortcut.</p>
   <p>Read the <a href="https://github.com/pankaj1980patel/monarch#readme">full guide</a>, or the <a href="https://github.com/pankaj1980patel/monarch/blob/main/docs/guides/switching-to-monarch.md">switching guide</a> if you're coming from Rectangle, AeroSpace, yabai or Hammerspoon.</p>
 
   <footer>Monarch is MIT licensed. <a href="blueprint.html">Architecture and roadmap</a>.</footer>

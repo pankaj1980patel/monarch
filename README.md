@@ -87,21 +87,38 @@ Use the full name: Homebrew's own `monarch` cask is a different app (a Spotlight
 
 Monarch already includes screenshots and brightness. Monarch Shot and Monarch Displays are for when you don't want the window manager (see [above](#just-the-screenshots-or-just-the-brightness)); if you install them next to Monarch, they stay out of the way while Monarch runs.
 
-Allow each permission in System Settings → Privacy & Security (for Monarch, step 3 below). The apps aren't notarized yet. If macOS refuses to open one, run:
+Allow each permission in System Settings → Privacy & Security (for Monarch, step 3 below). Apps installed with Homebrew open without macOS's "could not verify" warning: they aren't notarized by Apple yet, so the casks clear the "downloaded from the internet" mark that warning checks.
+
+To update:
 
 ```sh
-xattr -dr com.apple.quarantine "/Applications/Monarch.app"           # or "Monarch Shot.app", "Monarch Displays.app"
+brew upgrade --cask pankaj1980patel/monarch/monarch pankaj1980patel/monarch/monarch-shot pankaj1980patel/monarch/monarch-displays
 ```
 
-To update or remove one:
+(`brew upgrade --cask` with no names updates every cask you have.)
+
+To uninstall (see [Uninstall](#uninstall) for removing an app without Homebrew):
 
 ```sh
-brew upgrade --cask pankaj1980patel/monarch/monarch
 brew uninstall --cask pankaj1980patel/monarch/monarch
-brew uninstall --cask --zap pankaj1980patel/monarch/monarch          # also removes settings, caches and logs
+brew uninstall --cask pankaj1980patel/monarch/monarch-shot
+brew uninstall --cask pankaj1980patel/monarch/monarch-displays
 ```
 
-The same works for `monarch-shot` and `monarch-displays`.
+Add `--zap` to also delete the app's settings, caches and logs (for Monarch that includes your `config.jsonc`):
+
+```sh
+brew uninstall --cask --zap pankaj1980patel/monarch/monarch
+brew uninstall --cask --zap pankaj1980patel/monarch/monarch-shot
+brew uninstall --cask --zap pankaj1980patel/monarch/monarch-displays
+```
+
+Then, if you want the tap gone too:
+
+```sh
+brew untrust pankaj1980patel/monarch
+brew untap pankaj1980patel/monarch
+```
 
 ### Manual download
 
@@ -110,12 +127,33 @@ The same works for `monarch-shot` and `monarch-displays`.
 **Requirements:** macOS 15 Sequoia or later on an Apple silicon Mac. The release zip is universal (Apple silicon and Intel).
 
 1. Unzip the download and move `Monarch.app` to `/Applications` or `~/Applications`.
-2. The app isn't notarized yet, so the first time you open it, right-click it and choose **Open**. You can also run:
+2. The app isn't notarized by Apple yet, so the first time you open it macOS says it "could not verify" Monarch. Click **Done**, then **Open Anyway** in **System Settings → Privacy & Security** (on macOS 15, right-click → Open no longer skips this). Or run this once instead (with `Monarch Shot.app` or `Monarch Displays.app` for the others):
    ```sh
    xattr -dr com.apple.quarantine /Applications/Monarch.app
    ```
 3. When asked, allow Monarch in **System Settings → Privacy & Security → Accessibility**. Monarch can't move or focus windows without it.
 4. Optional: in the Monarch menu bar menu, turn on **Launch at Login (restarts after a crash)**.
+
+### Uninstall
+
+Installed with Homebrew: see the `brew uninstall` commands [above](#with-homebrew).
+
+Without Homebrew: turn off **Launch at Login** in the app's menu bar menu, quit it, and move it from Applications to the Bin. To delete its files as well:
+
+```sh
+# Monarch
+rm -rf ~/Library/Application\ Support/Monarch ~/Library/Caches/dev.monarch.Monarch ~/Library/Logs/Monarch
+defaults delete dev.monarch.Monarch
+sudo rm -f /usr/local/bin/monarch /opt/homebrew/bin/monarch     # only if you linked the monarch command yourself
+# Monarch Shot
+rm -rf ~/Library/Caches/dev.monarch.Shot ~/Library/Logs/Monarch\ Shot
+defaults delete dev.monarch.Shot
+# Monarch Displays
+rm -rf ~/Library/Logs/Monarch\ Displays
+defaults delete dev.monarch.Displays
+# The text reader Monarch and Monarch Shot share (once neither is installed)
+rm -rf ~/Library/Application\ Support/Monarch\ OCR ~/Library/Caches/dev.monarch.OCR ~/Library/Logs/Monarch\ OCR
+```
 
 ## Quick start: your first 5 minutes
 
