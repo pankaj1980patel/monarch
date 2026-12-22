@@ -63,23 +63,45 @@ They're the same code as in Monarch, so you never need them next to it: while Mo
 
 ### With Homebrew
 
-```sh
-brew trust pankaj1980patel/monarch        # Homebrew 7 and later, once: it loads only taps you trust
-brew install --cask pankaj1980patel/monarch/monarch
-```
-
-The casks are in [pankaj1980patel/homebrew-monarch](https://github.com/pankaj1980patel/homebrew-monarch), which Homebrew adds by itself. On Homebrew before 7, leave out the `brew trust` line.
-
-Just the screenshots or just the brightness (see [below](#just-the-screenshots-or-just-the-brightness)):
+Trust the tap once (Homebrew 7 and later load casks only from taps you trust; older Homebrew has no `brew trust`, so skip that line):
 
 ```sh
-brew install --cask pankaj1980patel/monarch/monarch-shot
-brew install --cask pankaj1980patel/monarch/monarch-displays
+brew trust pankaj1980patel/monarch
 ```
 
-Use the full name: Homebrew's own `monarch` cask is a different app (a Spotlight-style launcher).
+Then install any of the three:
 
-Then allow Monarch under Accessibility (step 3 below).
+```sh
+brew install --cask pankaj1980patel/monarch/monarch            # Monarch: window manager, with screenshots and brightness
+brew install --cask pankaj1980patel/monarch/monarch-shot       # Monarch Shot: just the screenshots
+brew install --cask pankaj1980patel/monarch/monarch-displays   # Monarch Displays: just the brightness
+```
+
+Use the full name: Homebrew's own `monarch` cask is a different app (a Spotlight-style launcher). The casks are in [pankaj1980patel/homebrew-monarch](https://github.com/pankaj1980patel/homebrew-monarch), which Homebrew adds by itself.
+
+| Cask | App | Permission to allow |
+|---|---|---|
+| `monarch` | Monarch: window manager, with screenshots and display brightness built in | Accessibility |
+| `monarch-shot` | Monarch Shot: screenshots (annotate, pin, copy text, scrolling capture) | Screen & System Audio Recording |
+| `monarch-displays` | Monarch Displays: brightness sliders for every display, and Auto Brightness | None |
+
+Monarch already includes screenshots and brightness. Monarch Shot and Monarch Displays are for when you don't want the window manager (see [above](#just-the-screenshots-or-just-the-brightness)); if you install them next to Monarch, they stay out of the way while Monarch runs.
+
+Allow each permission in System Settings → Privacy & Security (for Monarch, step 3 below). The apps aren't notarized yet. If macOS refuses to open one, run:
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/Monarch.app"           # or "Monarch Shot.app", "Monarch Displays.app"
+```
+
+To update or remove one:
+
+```sh
+brew upgrade --cask pankaj1980patel/monarch/monarch
+brew uninstall --cask pankaj1980patel/monarch/monarch
+brew uninstall --cask --zap pankaj1980patel/monarch/monarch          # also removes settings, caches and logs
+```
+
+The same works for `monarch-shot` and `monarch-displays`.
 
 ### Manual download
 
