@@ -6,7 +6,7 @@ import Foundation
 // which is also how the canvas and the final render draw.
 
 /// What an annotation is. Doubles as the tool that draws it.
-public enum AnnotationKind: String, Codable, CaseIterable, Sendable {
+public enum AnnotationKind: String, CaseIterable, Sendable {
     case arrow, rectangle, highlight, ellipse, line, pen, text, step, pixelate, blur
 
     /// The key that picks the tool (a letter, no modifiers).
@@ -30,14 +30,6 @@ public enum AnnotationKind: String, Codable, CaseIterable, Sendable {
         return allCases.first { $0.key == lower }
     }
 
-    /// Drawn by dragging from one corner / end to the other.
-    public var isTwoPoint: Bool {
-        switch self {
-        case .arrow, .rectangle, .highlight, .ellipse, .line, .pixelate, .blur: true
-        case .pen, .text, .step: false
-        }
-    }
-
     /// Shift makes these a square / circle.
     public var isBoxLike: Bool {
         switch self {
@@ -50,7 +42,7 @@ public enum AnnotationKind: String, Codable, CaseIterable, Sendable {
     public var isEffect: Bool { self == .pixelate || self == .blur }
 }
 
-public struct AnnotationColor: Codable, Equatable, Sendable {
+public struct AnnotationColor: Equatable, Sendable {
     public var r: Double, g: Double, b: Double, a: Double
     public init(r: Double, g: Double, b: Double, a: Double = 1) { self.r = r; self.g = g; self.b = b; self.a = a }
     public func with(alpha: Double) -> AnnotationColor { AnnotationColor(r: r, g: g, b: b, a: alpha) }
@@ -86,7 +78,7 @@ public struct AnnotationStyle: Codable, Equatable, Sendable {
 }
 
 /// One thing drawn on the selection.
-public struct Annotation: Codable, Equatable, Identifiable, Sendable {
+public struct Annotation: Equatable, Identifiable, Sendable {
     public var id: Int
     public var kind: AnnotationKind
     /// Two corners / ends for two-point kinds; the whole stroke for the pen; the top-left for
@@ -139,8 +131,18 @@ public struct Annotation: Codable, Equatable, Identifiable, Sendable {
 
     /// Everything that can change pixels: bounds plus stroke, arrowhead and selection handles.
     public var redrawBounds: CGRect {
-        let pad = max(width, 2) * 2 + 10
-        return bounds.insetBy(dx: -pad, dy: -pad)
+        bounds.insetBy(dx: -redrawPadding, dy: -redrawPadding)
+    }
+
+    private var redrawPadding: Double { max(width, 2) * 2 + 10 }
+
+    /// Like `redrawBounds`, but for the last `count` points only. The smoothed curve through a
+    /// pen stroke changes only near its end when a point is added, so that is all to redraw.
+    public func tailRedrawBounds(_ count: Int) -> CGRect {
+        guard kind == .pen, points.count > count else { return redrawBounds }
+        var box = CGRect.null
+        for p in points.suffix(count) { box = box.union(CGRect(origin: p, size: .zero)) }
+        return box.insetBy(dx: -redrawPadding, dy: -redrawPadding)
     }
 
     /// A rough text size for when nobody measured it (a monospace-ish guess).
@@ -239,14 +241,6 @@ public enum AnnotationMath {
         return ArrowHead(tip: to, left: wing(1), right: wing(-1),
                          shaftEnd: CGPoint(x: to.x - cos(angle) * back * 0.9, y: to.y - sin(angle) * back * 0.9))
     }
-
-    /// The smallest move that brings `rect` back inside `bounds`.
-    public static func clamp(_ rect: CGRect, into bounds: CGRect) -> CGSize {
-        var dx = 0.0, dy = 0.0
-        if rect.minX < bounds.minX { dx = bounds.minX - rect.minX } else if rect.maxX > bounds.maxX { dx = bounds.maxX - rect.maxX }
-        if rect.minY < bounds.minY { dy = bounds.minY - rect.minY } else if rect.maxY > bounds.maxY { dy = bounds.maxY - rect.maxY }
-        return CGSize(width: dx, height: dy)
-    }
 }
 
 /// Freehand strokes: thinning and smoothing.
@@ -292,7 +286,7 @@ public enum Freehand {
 }
 
 /// Everything drawn on one selection, with undo and redo. Value type: the canvas owns one.
-public struct AnnotationDocument: Codable, Equatable, Sendable {
+public struct AnnotationDocument: Equatable, Sendable {
     public private(set) var items: [Annotation] = []
     private var nextID = 1
     private var undoStack: [[Annotation]] = []
@@ -301,7 +295,6 @@ public struct AnnotationDocument: Codable, Equatable, Sendable {
 
     public init() {}
 
-    private enum CodingKeys: String, CodingKey { case items, nextID }
     public static func == (a: Self, b: Self) -> Bool { a.items == b.items }
 
     public var isEmpty: Bool { items.isEmpty }
@@ -382,7 +375,7 @@ public struct AnnotationDocument: Codable, Equatable, Sendable {
 
 /// Where the annotation toolbar's key presses go (pure, so it can be checked).
 public enum AnnotationKeyIntent: Equatable, Sendable {
-    case tool(AnnotationKind), undo, redo, delete, copy, save, pin, recognizeText, transcript, returnCopy, escape
+    case tool(AnnotationKind), undo, redo, delete, copy, save, pin, copyAllText, selectText, returnCopy, escape
 
     /// `chars` is charactersIgnoringModifiers, `keyCode` the hardware code.
     public static func resolve(chars: String, keyCode: UInt16, command: Bool, shift: Bool, option: Bool, control: Bool) -> AnnotationKeyIntent? {
@@ -396,7 +389,7 @@ public enum AnnotationKeyIntent: Equatable, Sendable {
             case "c": return shift ? nil : .copy
             case "s": return shift ? nil : .save
             case "p": return shift ? nil : .pin
-            case "t": return shift ? .transcript : .recognizeText
+            case "t": return shift ? .selectText : .copyAllText
             default: return nil
             }
         }

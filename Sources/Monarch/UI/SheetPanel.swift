@@ -7,7 +7,7 @@ import MonarchCore
 /// 15 seconds. It never activates Monarch (non-activating key panel). Built on first use.
 @MainActor
 final class SheetPanel {
-    private var panel: SheetWindow?
+    private var panel: OverlayKeyPanel?
     private var view: SheetView?
     private var closeWork: DispatchWorkItem?
     private(set) var shownKind: String?
@@ -57,21 +57,10 @@ final class SheetPanel {
         shownKind = nil
     }
 
-    private func make() -> SheetWindow {
-        let p = SheetWindow(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        p.level = .popUpMenu
-        p.isOpaque = false
-        p.backgroundColor = .clear
-        p.hasShadow = true
-        p.hidesOnDeactivate = false
-        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+    private func make() -> OverlayKeyPanel {
+        let p = OverlayKeyPanel(shadow: true, deferred: true)
         // Blur behind, so whatever is underneath doesn't bleed through the text.
-        let blur = NSVisualEffectView()
-        blur.material = .hudWindow
-        blur.blendingMode = .behindWindow
-        blur.state = .active
-        blur.appearance = NSAppearance(named: .darkAqua)
-        blur.wantsLayer = true
+        let blur = OverlayKeyPanel.makeBlur(material: .hudWindow)
         blur.layer?.cornerRadius = 16
         blur.layer?.masksToBounds = true
         let v = SheetView()
@@ -83,11 +72,6 @@ final class SheetPanel {
         view = v
         return p
     }
-}
-
-private final class SheetWindow: NSPanel {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
 }
 
 @MainActor

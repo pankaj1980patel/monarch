@@ -12,19 +12,44 @@ final class HotkeyManager {
     var handler: ((Action, Double) -> Void)?
     private(set) var registrations: [Action: Registration] = [:]
 
+    /// Carbon hotkey ids, one range per kind of key so they can't collide.
+    private enum IDRange {
+        case actions        // the bindings of config.jsonc "shortcuts"
+        case apps           // config.jsonc "appShortcuts": key -> bundle id
+        case extras         // keyGrid "both": the left-hand grid keys for the same actions
+        case temporary      // short-lived keys (the switcher's ⌘← ⌘→ ⌘↩ ⌘⎋ while it is open)
+
+        var range: Range<UInt32> {
+            switch self {
+            case .actions: 1..<500
+            case .apps: 500..<600
+            case .extras: 600..<1000
+            case .temporary: 1000..<1100
+            }
+        }
+
+        /// The id of the `i`th key of this kind; nil (logged) if there are more than the range holds.
+        func id(at i: Int) -> UInt32? {
+            let v = UInt64(range.lowerBound) + UInt64(i)
+            guard v < UInt64(range.upperBound) else {
+                Log.error(.app, "hotkeys: more \(self) keys than the id range holds (\(range.count)): the rest aren't registered")
+                return nil
+            }
+            return UInt32(v)
+        }
+    }
+
     private var refs: [EventHotKeyRef] = []
-    // Short-lived keys (the switcher's ⌘← ⌘→ ⌘↩ ⌘⎋ while it is open), ids from 1000.
     private var tempRefs: [EventHotKeyRef] = []
     private var tempHandlers: [UInt32: () -> Void] = [:]
     private var actions: [UInt32: Action] = [:]
-    // App shortcuts (config.jsonc "appShortcuts"), ids from 500: key -> bundle id.
+    // App shortcuts: key -> bundle id.
     private var appRefs: [EventHotKeyRef] = []
     private var apps: [UInt32: String] = [:]
     /// Called with the bundle id of the app an app shortcut opens.
     var appHandler: ((String) -> Void)?
     /// App shortcuts that registered, and those another app holds.
     private(set) var appRegistrations: [(key: String, app: String, ok: Bool)] = []
-    // keyGrid "both": the left-hand grid keys for the same actions, ids from 600.
     private var extraRefs: [EventHotKeyRef] = []
     /// Extra grid keys that registered, and those another app holds.
     private(set) var extraRegistrations: [(action: Action, shortcut: Shortcut, ok: Bool)] = []
@@ -52,23 +77,32 @@ final class HotkeyManager {
         }, specs.count, &specs, Unmanaged.passUnretained(self).toOpaque(), &eventHandler)
     }
 
+    /// One Carbon registration; nil if another app holds the key.
+    private func hotKey(_ shortcut: Shortcut, id: UInt32) -> EventHotKeyRef? {
+        var ref: EventHotKeyRef?
+        let status = RegisterEventHotKey(shortcut.keyCode, shortcut.modifiers,
+                                         EventHotKeyID(signature: Self.signature, id: id),
+                                         GetEventDispatcherTarget(), 0, &ref)
+        return status == noErr ? ref : nil
+    }
+
+    private func unregister(_ refs: inout [EventHotKeyRef]) {
+        for r in refs { UnregisterEventHotKey(r) }
+        refs.removeAll()
+    }
+
     func register(_ bindings: [(Action, Shortcut)]) {
         unregisterAll()
         for (i, (action, shortcut)) in bindings.enumerated() {
-            let id = UInt32(i + 1)
-            var ref: EventHotKeyRef?
-            let status = RegisterEventHotKey(shortcut.keyCode, shortcut.modifiers,
-                                             EventHotKeyID(signature: Self.signature, id: id),
-                                             GetEventDispatcherTarget(), 0, &ref)
-            let ok = status == noErr && ref != nil
-            if ok, let ref { refs.append(ref); actions[id] = action; keyCodes[id] = shortcut.keyCode }
-            registrations[action] = Registration(shortcut: shortcut, ok: ok)
+            guard let id = IDRange.actions.id(at: i) else { break }
+            let ref = hotKey(shortcut, id: id)
+            if let ref { refs.append(ref); actions[id] = action; keyCodes[id] = shortcut.keyCode }
+            registrations[action] = Registration(shortcut: shortcut, ok: ref != nil)
         }
     }
 
     func unregisterAll() {
-        for r in refs { UnregisterEventHotKey(r) }
-        refs.removeAll()
+        unregister(&refs)
         actions.removeAll()
         registrations.removeAll()
         keyCodes.removeAll()
@@ -80,28 +114,23 @@ final class HotkeyManager {
     /// Lets go of every shortcut at the system level for a moment (the shortcut recorder),
     /// keeping `registrations` so nothing else reads it as "shortcuts off". `register` ends it.
     func suspend() {
-        for r in refs + appRefs + extraRefs { UnregisterEventHotKey(r) }
-        refs.removeAll(); appRefs.removeAll(); extraRefs.removeAll()
+        unregister(&refs); unregister(&appRefs); unregister(&extraRefs)
     }
 
     /// Second keys for actions (keyGrid "both"). Replaces any previous set; call after `register`.
     func registerExtras(_ list: [(Action, Shortcut)]) {
         unregisterExtras()
         for (i, (action, shortcut)) in list.enumerated() {
-            let id = UInt32(600 + i)
-            var ref: EventHotKeyRef?
-            let ok = RegisterEventHotKey(shortcut.keyCode, shortcut.modifiers,
-                                         EventHotKeyID(signature: Self.signature, id: id),
-                                         GetEventDispatcherTarget(), 0, &ref) == noErr && ref != nil
-            if ok, let ref { extraRefs.append(ref); actions[id] = action; keyCodes[id] = shortcut.keyCode }
-            extraRegistrations.append((action, shortcut, ok))
+            guard let id = IDRange.extras.id(at: i) else { break }
+            let ref = hotKey(shortcut, id: id)
+            if let ref { extraRefs.append(ref); actions[id] = action; keyCodes[id] = shortcut.keyCode }
+            extraRegistrations.append((action, shortcut, ref != nil))
         }
     }
 
     private func unregisterExtras() {
-        for r in extraRefs { UnregisterEventHotKey(r) }
-        extraRefs.removeAll()
-        for id in actions.keys where (600..<1000).contains(id) { actions[id] = nil }
+        unregister(&extraRefs)
+        for id in actions.keys where IDRange.extras.range.contains(id) { actions[id] = nil }
         extraRegistrations.removeAll()
     }
 
@@ -109,19 +138,15 @@ final class HotkeyManager {
     func registerApps(_ list: [(key: String, shortcut: Shortcut, app: String)]) {
         unregisterApps()
         for (i, item) in list.enumerated() {
-            let id = UInt32(500 + i)
-            var ref: EventHotKeyRef?
-            let ok = RegisterEventHotKey(item.shortcut.keyCode, item.shortcut.modifiers,
-                                         EventHotKeyID(signature: Self.signature, id: id),
-                                         GetEventDispatcherTarget(), 0, &ref) == noErr && ref != nil
-            if ok, let ref { appRefs.append(ref); apps[id] = item.app }
-            appRegistrations.append((item.key, item.app, ok))
+            guard let id = IDRange.apps.id(at: i) else { break }
+            let ref = hotKey(item.shortcut, id: id)
+            if let ref { appRefs.append(ref); apps[id] = item.app }
+            appRegistrations.append((item.key, item.app, ref != nil))
         }
     }
 
     private func unregisterApps() {
-        for r in appRefs { UnregisterEventHotKey(r) }
-        appRefs.removeAll()
+        unregister(&appRefs)
         apps.removeAll()
         appRegistrations.removeAll()
     }
@@ -130,10 +155,8 @@ final class HotkeyManager {
     func registerTemporary(_ keys: [(Shortcut, () -> Void)]) {
         unregisterTemporary()
         for (i, (shortcut, action)) in keys.enumerated() {
-            let id = UInt32(1000 + i)
-            var ref: EventHotKeyRef?
-            if RegisterEventHotKey(shortcut.keyCode, shortcut.modifiers, EventHotKeyID(signature: Self.signature, id: id),
-                                   GetEventDispatcherTarget(), 0, &ref) == noErr, let ref {
+            guard let id = IDRange.temporary.id(at: i) else { break }
+            if let ref = hotKey(shortcut, id: id) {
                 tempRefs.append(ref)
                 tempHandlers[id] = action
             }
@@ -141,8 +164,7 @@ final class HotkeyManager {
     }
 
     func unregisterTemporary() {
-        for r in tempRefs { UnregisterEventHotKey(r) }
-        tempRefs.removeAll()
+        unregister(&tempRefs)
         tempHandlers.removeAll()
     }
 

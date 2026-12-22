@@ -12,7 +12,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
     private let hotkeys = HotkeyManager()
     private let permissions = PermissionsManager()
     private let toast = Toast()
-    private lazy var launcher = AppLauncher(toast: toast)
     private lazy var appOpener = AppOpener(toast: toast)
     private lazy var dragSnap = DragSnapController(engine: engine, displays: displays)
     private lazy var snap = SnapManager(engine: engine, displays: displays, perf: perf)
@@ -27,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
                                                   overview: overview, appExpose: appExpose, perf: perf)
     private let sheet = SheetPanel()
     private lazy var brightness = BrightnessController(displays: displays)
+    private lazy var brightnessBar = BrightnessTouchBar(brightness: brightness)
     /// Screenshots: built at launch so the overlay is ready the moment its key is pressed.
     private lazy var screenshots = ScreenshotController(
         settings: screenshotSettings, annotations: Annotator(),
@@ -71,22 +71,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
         }
 
         SystemSwitcher.installCrashGuard()
+        // After an update, let macOS compile the text model before the first ⌘⇧T needs it.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { TextRecognitionJob.warmUp() }
         hotkeys.install()
         hotkeys.appHandler = { [unowned self] bundleID in
             guard permissions.isTrusted else { permissions.prompt(); return }
+            if screenshots.isOpen { screenshots.cancel() }
             if appExpose.isOpen { appExpose.close() }
             appOpener.open(bundleID: bundleID)
         }
         hotkeys.handler = { [unowned self] action, time in
+            // Screenshots use Screen Recording (the controller asks for it), not Accessibility:
+            // if Accessibility is taken away after the keys were registered they keep working
+            // instead of prompting. (Without it no keys are registered at all: see applyBindings.)
+            if action.isScreenshotAction {
+                if appExpose.isOpen { appExpose.close() }        // one overlay at a time
+                if overview.isOpen { overview.close() }
+                if switcher.isOpen { switcher.cancel() }
+                if let mode = CaptureMode(action: action) { screenshots.perform(mode) }
+                return
+            }
             guard permissions.isTrusted else { permissions.prompt(); return }
+            // A shortcut for anything else closes the screenshot overlay: it would sit over the result.
+            if screenshots.isOpen { screenshots.cancel() }
             // Any other shortcut closes App Exposé first: it would keep showing windows as they were.
             if appExpose.isOpen, action != .toggleAppExpose { appExpose.close() }
-            if action.isScreenshotAction {
-                if overview.isOpen { overview.close() }          // one overlay at a time
-                if switcher.isOpen { switcher.cancel() }
-                if let mode = Self.captureMode(action) { screenshots.perform(mode) }
-            }
-            else if action.isSwitcherAction {
+            if action.isSwitcherAction {
                 if overview.isOpen { overview.close() }          // one overlay at a time
                 switcher.perform(action, eventTime: time)
             }
@@ -103,7 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
             else if action == .showHelp { showHelp() }
             else if action == .gestureStatus { showGestureStatus() }
             else if action == .reloadConfig { reload() }
-            else if action.isTerminalAction { launcher.perform(action, bundleID: config.terminalApp) }
+            else if action.isTerminalAction { appOpener.openTerminal(config.terminalApp, newWindow: action == .newTerminalWindow) }
             else { snap.perform(action, eventTime: time) }
         }
         autoFocus.onToggle = { [unowned self] cross, hover in
@@ -113,6 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
         }
         brightness.onChange = { [unowned self] in
             for s in brightness.screens { brightnessRows[s.uuid]?.update(s.level) }
+            brightnessBar.refresh()
         }
         displays.onChange = { [unowned self] in
             brightness.displaysChanged()
@@ -137,7 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
             if switcher.isOpen { switcher.cancel() }
         }
         autoFocus.parkedDisplay = { [unowned self] id in workspaces.homeDisplayID(of: id) }
-        autoFocus.suspended = { [unowned self] in overview.isOpen || switcher.isOpen || appExpose.isOpen }
+        autoFocus.suspended = { [unowned self] in overview.isOpen || switcher.isOpen || appExpose.isOpen || screenshots.isOpen }
         workspaces.focus = { [unowned self] id, metric, start in
             guard let w = engine.windows[id], let app = engine.apps[w.pid] else { return }
             // Monarch is focusing it (⌥ N, swipe, overview, Dock reveal): it's the most recent
@@ -188,6 +199,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
 
     func applicationWillTerminate(_ notification: Notification) {
         brightness.stop()
+        brightnessBar.uninstall()
         screenshots.flushClipboard()              // a lazily copied shot must outlive Monarch
         commandServer.stop()
         hotkeys.unregisterAll()
@@ -287,6 +299,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
 
     private func applyBindings() {
         defer { syncAutoFocus() }
+        if config.touchBarBrightness { brightnessBar.install() } else { brightnessBar.uninstall() }
         screenshots.update(settings: screenshotSettings)
         guard config.snappingEnabled, permissions.isTrusted else { hotkeys.unregisterAll(); return }
         let (bindings, errors) = config.resolvedBindings()
@@ -390,6 +403,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
         for e in configErrors + bindingErrors { menu.addItem(info("Config: \(e)")) }
         menu.addItem(info("Tracking \(engine.windows.count) windows in \(engine.apps.count) apps · \(displays.displays.count) displays"))
         if autoFocus.tapFailed { menu.addItem(info("Mouse listener refused by macOS: auto focus is off")) }
+        if config.dragToSnap { dragSnap.refreshPermission() }          // Input Monitoring allowed since: start the listener now
         if config.dragToSnap, dragSnap.tapFailed { menu.addItem(info("Mouse listener refused by macOS: drag to snap is off (allow Monarch in Input Monitoring)")) }
         if !WindowFocuser.usesPrivateAPI { menu.addItem(info("Single-window focus unavailable: using app activation")) }
         let g = config.gestures ?? GestureConfig()
@@ -495,22 +509,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
     private var screenshotSettings: ScreenshotSettings {
         var s = ScreenshotSettings()
         s.folder = URL(fileURLWithPath: config.screenshotFolderPath, isDirectory: true)
-        s.format = ScreenshotFormat(rawValue: config.screenshotFormat.rawValue) ?? .png
+        s.format = config.screenshotFormat
         s.showThumbnail = config.screenshotThumbnail
         s.copyOnSelect = config.screenshotCopyOnSelect
         return s
-    }
-
-    static func captureMode(_ a: Action) -> CaptureMode? {
-        switch a {
-        case .screenshotRegion: .region
-        case .screenshotWindow: .window
-        case .screenshotScreen: .screen
-        case .screenshotText: .text
-        case .screenshotScroll: .scroll
-        case .screenshotPin: .pin
-        default: nil
-        }
     }
 
     /// "Screenshot ▸" with every capture mode and its key.
@@ -540,7 +542,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
     }
 
     @objc private func captureFromMenu(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let a = Action(rawValue: raw), let mode = Self.captureMode(a) else { return }
+        guard let raw = sender.representedObject as? String, let a = Action(rawValue: raw), let mode = CaptureMode(action: a) else { return }
         // After the menu has closed, so it isn't in the frozen picture.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [unowned self] in screenshots.perform(mode) }
     }
@@ -625,7 +627,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
         guard pid > 0, pid != getpid(), kill(pid, 0) == 0 else { return false }
         var buf = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         guard proc_pidpath(pid, &buf, UInt32(buf.count)) > 0, let mine = Bundle.main.executableURL else { return false }
-        let theirs = URL(fileURLWithPath: String(cString: buf)).resolvingSymlinksInPath().path
+        let theirs = URL(fileURLWithPath: String(cBuffer: buf)).resolvingSymlinksInPath().path
         return theirs == mine.resolvingSymlinksInPath().path
     }
 
@@ -857,7 +859,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
         section("System")
         var size = 0; sysctlbyname("hw.model", nil, &size, nil, 0)
         var model = [CChar](repeating: 0, count: max(size, 1)); sysctlbyname("hw.model", &model, &size, nil, 0)
-        r.append("Model: \(String(cString: model)) · uptime \(Int(ProcessInfo.processInfo.systemUptime / 60)) min")
+        r.append("Model: \(String(cBuffer: model)) · uptime \(Int(ProcessInfo.processInfo.systemUptime / 60)) min")
         r.append(String(format: "Monarch: memory %.1f MB · CPU %.2f s · %d windows, %d apps",
                         PerformanceMonitor.memoryMB(), PerformanceMonitor.cpuSeconds(), engine.windows.count, engine.apps.count))
         r.append("Accessibility: \(permissions.isTrusted ? "allowed" : "NOT allowed")")

@@ -6,7 +6,9 @@ import MonarchCore
 /// workspace to the new one (Core Animation, on the GPU). One panel, reused.
 @MainActor
 final class WorkspaceHUD {
-    private static let cell: CGFloat = 34, pad: CGFloat = 12, height: CGFloat = 54
+    /// One digit's width, the padding at either end, the pill's height: shared with `HUDView`.
+    fileprivate static let cell: CGFloat = 34, pad: CGFloat = 12, height: CGFloat = 54
+    fileprivate static let width = CGFloat(WorkspaceState.count) * cell + 2 * pad
 
     private var panel: NSPanel?
     private let digits = HUDView()
@@ -25,8 +27,7 @@ final class WorkspaceHUD {
         digits.message = nil
         digits.needsDisplay = true
 
-        let width = CGFloat(WorkspaceState.count) * Self.cell + 2 * Self.pad
-        place(panel, width: width, on: display)
+        place(panel, on: display)
         highlight.isHidden = false
 
         CATransaction.begin()
@@ -54,7 +55,7 @@ final class WorkspaceHUD {
         digits.message = text
         digits.needsDisplay = true
         highlight.isHidden = true
-        place(panel, width: CGFloat(WorkspaceState.count) * Self.cell + 2 * Self.pad, on: display)
+        place(panel, on: display)
         panel.showOpaque()
         Motion.announce(text)
         scheduleHide(after: 0.9)
@@ -64,9 +65,10 @@ final class WorkspaceHUD {
         CGRect(x: Self.pad + CGFloat(n - 1) * Self.cell + 3, y: 10, width: Self.cell - 6, height: Self.height - 20)
     }
 
-    private func place(_ panel: NSPanel, width: CGFloat, on display: Display) {
+    private func place(_ panel: NSPanel, on display: Display) {
+        let width = Self.width
         // Display rects are in AX coordinates; panels need Cocoa coordinates.
-        let screen = SwitcherController.cocoaScreen(for: display.id) ?? NSScreen.main
+        let screen = NSScreen.screen(for: display.id) ?? NSScreen.main
         guard let vf = screen?.visibleFrame else { return }
         panel.setFrame(NSRect(x: (vf.midX - width / 2).rounded(), y: vf.minY + 90, width: width, height: Self.height), display: true)
     }
@@ -78,6 +80,8 @@ final class WorkspaceHUD {
                 ctx.duration = Motion.fade(0.25)
                 self?.panel?.animator().alphaValue = 0
             }, completionHandler: {
+                // A flash during the fade brings the panel back to full alpha (`showOpaque` cuts
+                // the fade short), so only a panel that really faded out is hidden.
                 MainActor.assumeIsolated { if self?.panel?.alphaValue == 0 { self?.panel?.orderOut(nil) } }
             })
         }
@@ -86,7 +90,7 @@ final class WorkspaceHUD {
     }
 
     private func make() -> NSPanel {
-        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 330, height: Self.height),
+        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: Self.height),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.level = .statusBar
         p.isOpaque = false
@@ -119,7 +123,7 @@ final class WorkspaceHUD {
             v.addSubview(container)
             p.contentView = v
         }
-        container.frame = NSRect(x: 0, y: 0, width: 330, height: Self.height)
+        container.frame = NSRect(x: 0, y: 0, width: Self.width, height: Self.height)
         container.autoresizingMask = [.width, .height]
         container.layer?.addSublayer(highlight)
         digits.frame = container.bounds
@@ -141,7 +145,7 @@ private final class HUDView: NSView {
     override var isFlipped: Bool { false }
 
     override func draw(_ dirtyRect: NSRect) {
-        let cell: CGFloat = 34, pad: CGFloat = 12, h = bounds.height
+        let cell = WorkspaceHUD.cell, pad = WorkspaceHUD.pad, h = bounds.height
         let para = NSMutableParagraphStyle()
         para.alignment = .center
         if let message {

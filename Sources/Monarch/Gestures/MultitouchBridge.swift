@@ -66,20 +66,26 @@ final class MultitouchBridge: @unchecked Sendable {
     let progress = Atomic<UInt64>(0)
 
     // Callback-thread state (only touched by the callback, or while no device is running).
-    // Each trackpad has its own buffer, recognizer and settings generation: two trackpads'
-    // frames never share mutable state.
-    private struct Device {
+    // Each trackpad has its own buffer, recognizer and settings generation in its own object:
+    // a device's callback mutates only that object, and `devices` itself is replaced only while
+    // no callback runs, so two trackpads' threads never write the same memory.
+    private final class Device {
         let ref: UnsafeMutableRawPointer
         var recognizer: GestureRecognizer
         var buffer = [TouchPoint](repeating: TouchPoint(id: 0, x: 0, y: 0), count: 10)
-        var configGeneration = 0
+        var configGeneration: Int
+        init(ref: UnsafeMutableRawPointer, recognizer: GestureRecognizer, configGeneration: Int) {
+            self.ref = ref; self.recognizer = recognizer; self.configGeneration = configGeneration
+        }
     }
     private var devices: [Device] = []
     /// Which device's gesture `progress` belongs to (index + 1; 0 = none), so a second
     /// trackpad can't overwrite or clear the live gesture of the first.
     private let progressOwner = Atomic<Int>(0)
-    private var framesSeen = 0, framesInvalid = 0
-    private var incompatible = false
+    /// Early-frame validity counts and the verdict: updated by every device's callback thread
+    /// and read from main.
+    private let framesSeen = Atomic<Int>(0), framesInvalid = Atomic<Int>(0)
+    private let incompatible = Atomic<Bool>(false)
 
     /// The newest settings and their generation. Every device applies them itself (they used
     /// to be taken by whichever trackpad sent the next frame, so the other kept old settings).
@@ -92,7 +98,7 @@ final class MultitouchBridge: @unchecked Sendable {
 
     static var isAvailable: Bool { api != nil }
     var deviceCount: Int { devices.count }
-    var isIncompatible: Bool { incompatible }
+    var isIncompatible: Bool { incompatible.load(ordering: .relaxed) }
 
     init(config: GestureConfig) { self.config = config }
 
@@ -110,7 +116,7 @@ final class MultitouchBridge: @unchecked Sendable {
     }
 
     func start() {
-        guard let api = Self.api, !isRunning, !incompatible,
+        guard let api = Self.api, !isRunning, !isIncompatible,
               let list = api.createList()?.takeRetainedValue() else { return }
         deviceList = list                                       // owns the device references
         var found: [Device] = []
@@ -127,7 +133,7 @@ final class MultitouchBridge: @unchecked Sendable {
         }
         guard !found.isEmpty else { deviceList = nil; return }
         devices = found
-        framesSeen = 0; framesInvalid = 0
+        framesSeen.store(0, ordering: .relaxed); framesInvalid.store(0, ordering: .relaxed)
         Self.current = self
         Self.active.store(true, ordering: .sequentiallyConsistent)
         for d in devices { api.register(d.ref, Self.callback); api.start(d.ref, 0) }
@@ -146,7 +152,9 @@ final class MultitouchBridge: @unchecked Sendable {
         if Self.current === self { Self.current = nil }
         isRunning = false
         var out = GestureOutput()
-        for i in devices.indices { if devices[i].recognizer.reset().lifted { out.lifted = true } }
+        for d in devices {
+            if d.recognizer.reset().lifted { out.lifted = true }
+        }
         devices.removeAll()
         deviceList = nil
         progress.store(0, ordering: .relaxed)
@@ -168,10 +176,11 @@ final class MultitouchBridge: @unchecked Sendable {
     }
 
     private func frame(_ device: UnsafeMutableRawPointer?, _ data: UnsafeMutableRawPointer?, _ count: Int, _ time: Double, _ frame: Int) {
-        guard !incompatible, let di = devices.firstIndex(where: { $0.ref == device }) else { return }
-        if let p = pendingConfig.withLockIfAvailable({ $0 }) ?? nil, p.generation != devices[di].configGeneration {
-            devices[di].recognizer.config = p.config
-            devices[di].configGeneration = p.generation
+        guard !isIncompatible, let di = devices.firstIndex(where: { $0.ref == device }) else { return }
+        let dev = devices[di]
+        if let p = pendingConfig.withLockIfAvailable({ $0 }) ?? nil, p.generation != dev.configGeneration {
+            dev.recognizer.config = p.config
+            dev.configGeneration = p.generation
         }
 
         var n = 0
@@ -189,15 +198,15 @@ final class MultitouchBridge: @unchecked Sendable {
                       (0...7).contains(state), (0...255).contains(id),
                       x > -0.05, x < 1.05, y > -0.05, y < 1.05 else { valid = false; break }
                 if state == 3 || state == 4 {                   // make-touch / touching: on the glass
-                    devices[di].buffer[n] = TouchPoint(id: id, x: x, y: y)
+                    dev.buffer[n] = TouchPoint(id: id, x: x, y: y)
                     n += 1
                 }
             }
-            if framesSeen < 64 {
-                framesSeen += 1
-                if !valid { framesInvalid += 1 }
-                if framesSeen == 64 && framesInvalid > 32 {
-                    incompatible = true
+            if framesSeen.load(ordering: .relaxed) < 64 {
+                let seen = framesSeen.add(1, ordering: .relaxed).newValue
+                if !valid { framesInvalid.add(1, ordering: .relaxed) }
+                if seen == 64 && framesInvalid.load(ordering: .relaxed) > 32 {
+                    incompatible.store(true, ordering: .relaxed)
                     progress.store(0, ordering: .relaxed)
                     onIncompatible?()
                     return
@@ -206,13 +215,13 @@ final class MultitouchBridge: @unchecked Sendable {
             guard valid else { return }                         // never act on a bad frame
         }
 
-        let buf = devices[di].buffer
+        let buf = dev.buffer
         let out = buf.withUnsafeBufferPointer {
-            devices[di].recognizer.process(UnsafeBufferPointer(rebasing: $0[0..<n]), time: time)
+            dev.recognizer.process(UnsafeBufferPointer(rebasing: $0[0..<n]), time: time)
         }
         let me = di + 1
-        ScrollBlocker.frame(device: di, locked: devices[di].recognizer.current != nil)
-        if let s = devices[di].recognizer.current {
+        ScrollBlocker.frame(device: di, locked: dev.recognizer.current != nil)
+        if let s = dev.recognizer.current {
             // Take the live progress only if no other trackpad has a gesture going.
             let owner = progressOwner.compareExchange(expected: 0, desired: me, ordering: .relaxed).original
             if owner == 0 || owner == me {

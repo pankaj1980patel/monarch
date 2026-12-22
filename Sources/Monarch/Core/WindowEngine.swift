@@ -268,7 +268,6 @@ final class WindowEngine {
     func stop() {
         for t in tokens { NSWorkspace.shared.notificationCenter.removeObserver(t) }
         tokens.removeAll()
-        for app in apps.values { app.invalidate() }
         isRunning = false
         resetState()
     }
@@ -296,7 +295,10 @@ final class WindowEngine {
         guard !alive.isEmpty else { return }
         let dead = windows.keys.filter { !alive.contains($0) }
         for id in dead {
-            if let pid = windows[id]?.pid { focusedWindow.windowClosed(id, of: pid) }
+            if let pid = windows[id]?.pid {
+                focusedWindow.windowClosed(id, of: pid)
+                apps[pid]?.forget(id)                      // its app mustn't keep announcing state for it
+            }
             forget(id)
             removeListeners.forEach { $0(id) }
         }
@@ -305,6 +307,7 @@ final class WindowEngine {
     /// Everything learned from a run: a fresh start relearns it all from the apps.
     private func resetState() {
         epoch &+= 1
+        for app in apps.values { app.invalidate() }           // no notification may outlive its app
         apps.removeAll()
         windows.removeAll()
         fullScreenIDs.removeAll()

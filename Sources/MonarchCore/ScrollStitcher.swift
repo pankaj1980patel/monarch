@@ -31,22 +31,26 @@ public struct ScrollStitcher {
         case backward
         /// No offset could be found (scrolled too far at once, or nothing to anchor on).
         case lost
+        /// Lost `reanchorAfter` frames in a row: this frame is the new reference. Nothing is
+        /// added now, and what scrolled past in between is missing from the picture (a seam).
+        case reanchored
         /// The height limit is reached; nothing more is added.
         case capped
     }
+
+    /// How many unmatched frames in a row before the reference moves on to the latest one.
+    public static let reanchorAfter = 6
 
     public let width: Int
     public let height: Int
     /// Rows in the picture so far.
     public private(set) var rows = 0
     public private(set) var isCapped = false
-    /// Sticky rows found at the top and bottom in the last matched frame (for diagnostics).
-    public private(set) var stickyTop = 0
-    public private(set) var stickyBottom = 0
 
     private let maxRows: Int
     private var pixels: [UInt32] = []
     private var reference: Summary?
+    private var lostRun = 0
 
     /// - Parameters:
     ///   - maxRows: height limit in pixels.
@@ -61,11 +65,6 @@ public struct ScrollStitcher {
     public mutating func takePixels() -> [UInt32] {
         defer { pixels = []; rows = 0; reference = nil }
         return pixels
-    }
-
-    /// Adds one frame given as an array (rows of `width` pixels).
-    public mutating func add(_ frame: [UInt32]) -> Outcome {
-        frame.withUnsafeBufferPointer { add($0, rowStride: width) }
     }
 
     /// Adds one frame. `rowStride` is the distance between rows in pixels (≥ width).
@@ -86,15 +85,23 @@ public struct ScrollStitcher {
         // frame each, so a blank page margin can't swallow the whole matching area.
         var lead = 0
         while lead < height, now.alike(lead, ref, lead) { lead += 1 }
-        if lead == height { return .unchanged }
+        if lead == height { lostRun = 0; return .unchanged }
         var trail = 0
         while trail < height - lead, now.alike(height - 1 - trail, ref, height - 1 - trail) { trail += 1 }
         let top = min(lead, height / 3), bottom = min(trail, height / 3)
         let middle = height - top - bottom
         let minOverlap = max(4, middle / 8)
-        stickyTop = top; stickyBottom = bottom
 
-        guard let d = Self.bestOffset(now, ref, top: top, bottom: bottom, minOverlap: minOverlap) else { return .lost }
+        guard let d = Self.bestOffset(now, ref, top: top, bottom: bottom, minOverlap: minOverlap) else {
+            // Scrolling back to the furthest frame still matches the old reference, so wait a
+            // few frames for that; only a long run of misses moves the reference.
+            lostRun += 1
+            guard lostRun >= Self.reanchorAfter else { return .lost }
+            lostRun = 0
+            reference = now
+            return .reanchored
+        }
+        lostRun = 0
         if d == 0 { return .unchanged }
         if d < 0 { return .backward }
 

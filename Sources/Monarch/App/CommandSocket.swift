@@ -3,10 +3,7 @@ import Foundation
 
 /// Where the running app listens for the `monarch` command.
 enum CommandSocket {
-    static var directory: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Monarch", isDirectory: true)
-    }
+    static var directory: URL { AppPaths.supportFolder }
     static var path: String { directory.appendingPathComponent("monarch.sock").path }
 
     /// A socket address for `path`, or nil when it doesn't fit (sun_path holds 103 bytes).

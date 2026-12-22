@@ -1,38 +1,6 @@
 import AppKit
 import MonarchCore
 
-/// What an overlay reports to the controller.
-enum OverlayCommit {
-    case action(ScreenshotAction)
-    /// Window mode: this window was clicked.
-    case window(CaptureWindow)
-    /// Text picked on the shot (or a code's payload) to copy.
-    case copyText(String, code: Bool)
-}
-
-/// A borderless panel over one display. Non-activating (the app you were in keeps focus) but it
-/// can be key, so Esc, Return and the tool keys reach the overlay.
-@MainActor
-final class OverlayPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
-    /// Never nudged below the menu bar: the overlay covers the whole display.
-    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
-
-    init(frame: CGRect) {
-        super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        level = NSWindow.Level(rawValue: Int(CGShieldingWindowLevel()))     // above the menu bar and every floating panel
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = false
-        hidesOnDeactivate = false
-        isReleasedWhenClosed = false
-        acceptsMouseMovedEvents = true
-        animationBehavior = .none
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-    }
-}
-
 /// The selection UI for one display: dim, window highlight, selection with handles, size label,
 /// loupe, and the annotation session once a region is chosen. Everything is Core Animation layers
 /// moved on mouse events, so dragging costs path updates, not full-screen redraws.
@@ -63,23 +31,26 @@ final class SelectionOverlayView: NSView {
     private var mode: CaptureMode = .region
     private var copyOnSelect = false
     private var annotations: AnnotationSessionMaking?
-    private var session: AnnotationSession?
-    /// The shot's text, selectable in place (⌘⇧T), and what the label above the selection says meanwhile.
-    private var liveText: LiveTextView?
-    private var liveTextPlain = ""
-    private var liveStatus: String?
+    private(set) var session: AnnotationSession?
+    /// The shot's text, selectable in place (⌘⇧T), and what the label above the selection says
+    /// meanwhile. Driven from SelectionOverlay+Text.swift.
+    var liveText: LiveTextView?
+    var liveTextPlain = ""
+    var liveStatus: String?
     private var windowOnly = false
     private var hovered: CaptureWindow?
-    private var pickedWindow: CaptureWindow?
-    private var mouse: CGPoint?
+    /// A commit waits for the frozen picture: the mouse is ignored meanwhile, so a new selection
+    /// can't be what the late commit acts on. Set and cleared by the controller.
+    var commitPending = false
+    private(set) var mouse: CGPoint?
 
-    private enum Drag {
+    enum Drag {
         case none
         case selecting(anchor: CGPoint, started: Bool)
         case moving(start: CGPoint, original: CGRect)
         case resizing(SelectionHandle, original: CGRect)
     }
-    private var drag = Drag.none
+    var drag = Drag.none
 
     // Layers.
     private let frozenLayer = CALayer()      // the picture, in its own layer: AppKit may reset the view layer's contents
@@ -88,15 +59,11 @@ final class SelectionOverlayView: NSView {
     private let outline = CAShapeLayer()
     private let handleLayer = CAShapeLayer()
     private let sizeLabel = CATextLayer()
-    private let loupeHost = CALayer()
-    private let loupeImage = CALayer()
-    private let loupeGrid = CAShapeLayer()
-    private let loupeHex = CATextLayer()
-    private var loupeContext: CGContext?
-
-    private static let loupeRadius = 8                        // 17 x 17 pixels
-    private static let loupeCell: CGFloat = 8
-    private static let loupeSide = CGFloat(loupeRadius * 2 + 1) * loupeCell
+    let loupeHost = CALayer()
+    let loupeImage = CALayer()
+    let loupeGrid = CAShapeLayer()
+    let loupeHex = CATextLayer()
+    var loupeContext: CGContext?
 
     init(frame: CGRect, displayID: CGDirectDisplayID, scale: CGFloat) {
         self.displayID = displayID
@@ -115,9 +82,9 @@ final class SelectionOverlayView: NSView {
 
     // MARK: Lifecycle
 
-    /// Called by the controller each time the overlay is about to be shown.
+    /// Called by the controller each time the overlay is about to be shown. The state is clean:
+    /// `reset` ran when it was last closed.
     func prepare(mode: CaptureMode, settings: ScreenshotSettings, annotations: AnnotationSessionMaking) {
-        reset()
         self.mode = mode
         self.copyOnSelect = settings.copyOnSelect
         self.annotations = annotations
@@ -125,7 +92,8 @@ final class SelectionOverlayView: NSView {
         refresh()
     }
 
-    /// Drops everything heavy: the frozen image, the session and the loupe buffer.
+    /// Drops everything heavy: the frozen image and the session. The loupe's small buffer stays
+    /// for the next open (it goes with the view when displays change).
     func reset() {
         dropSession()
         frozen = nil
@@ -133,10 +101,9 @@ final class SelectionOverlayView: NSView {
         windows = []
         selection = nil
         hovered = nil
-        pickedWindow = nil
         mouse = nil
         drag = .none
-        loupeContext = nil
+        commitPending = false
         loupeImage.contents = nil
         annotations = nil
         loupeHost.isHidden = true
@@ -148,14 +115,15 @@ final class SelectionOverlayView: NSView {
         guard selection != nil else { return }
         dropSession()
         selection = nil
-        pickedWindow = nil
         drag = .none
+        commitPending = false
         refresh()
     }
 
     /// Re-reads the mouse position (the overlay just appeared, or the frozen image just arrived).
+    /// Does nothing while the panel is hidden: a closing overlay must not set the cursor.
     func syncToMouse() {
-        guard window != nil, selection == nil, case .none = drag else { return }
+        guard window?.isVisible == true, selection == nil, case .none = drag else { return }
         let g = NSEvent.mouseLocation
         guard screenFrame.contains(g) else { mouse = nil; hovered = nil; refresh(); return }
         pointerMoved(to: CGPoint(x: g.x - screenFrame.minX, y: g.y - screenFrame.minY))
@@ -166,28 +134,22 @@ final class SelectionOverlayView: NSView {
     /// The selection in Cocoa global points.
     var selectionGlobal: CGRect? { selection.map { $0.offsetBy(dx: screenFrame.minX, dy: screenFrame.minY) } }
 
-    /// Pixels per point of the frozen image (equals `scale` unless the display is in a scaled mode).
-    var imageScale: CGFloat {
-        guard let f = frozen, screenFrame.width > 0 else { return scale }
-        return CGFloat(f.width) / screenFrame.width
-    }
-
     /// A copy of the selected pixels, or nil before the frozen image arrived.
     func cropSelection() -> CGImage? {
         guard let f = frozen, let g = selectionGlobal else { return nil }
         return ScreenshotOutput.copyCrop(f, pixelRect: CaptureGeometry.pixelRect(
-            of: g, in: screenFrame, scale: imageScale, imageWidth: f.width, imageHeight: f.height))
+            of: g, in: screenFrame, scale: scale, imageWidth: f.width, imageHeight: f.height))
     }
 
     /// `base` with the annotations drawn on it.
     func render(_ base: CGImage) -> CGImage {
-        session?.render(base: base, scale: imageScale) ?? base
+        session?.render(base: base, scale: scale) ?? base
     }
 
     private func backdrop(for sel: CGRect) -> CGImage? {
         guard let f = frozen else { return nil }
         let g = sel.offsetBy(dx: screenFrame.minX, dy: screenFrame.minY)
-        return f.cropping(to: CaptureGeometry.pixelRect(of: g, in: screenFrame, scale: imageScale,
+        return f.cropping(to: CaptureGeometry.pixelRect(of: g, in: screenFrame, scale: scale,
                                                         imageWidth: f.width, imageHeight: f.height))
     }
 
@@ -219,42 +181,7 @@ final class SelectionOverlayView: NSView {
         sizeLabel.contentsScale = scale
         sizeLabel.isHidden = true
 
-        let side = Self.loupeSide
-        loupeHost.bounds = CGRect(x: 0, y: 0, width: side, height: side + 22)
-        loupeHost.anchorPoint = .zero
-        loupeHost.isHidden = true
-        loupeImage.frame = CGRect(x: 0, y: 22, width: side, height: side)
-        loupeImage.magnificationFilter = .nearest
-        loupeImage.minificationFilter = .nearest
-        loupeImage.cornerRadius = 10
-        loupeImage.masksToBounds = true
-        loupeImage.borderWidth = 2
-        loupeImage.borderColor = NSColor.white.cgColor
-        loupeImage.contentsScale = 1
-        loupeGrid.frame = loupeImage.frame
-        loupeGrid.strokeColor = NSColor.white.withAlphaComponent(0.22).cgColor
-        loupeGrid.lineWidth = 0.5
-        let grid = CGMutablePath()
-        let cells = Self.loupeRadius * 2 + 1
-        for i in 1..<cells {
-            let v = CGFloat(i) * Self.loupeCell
-            grid.move(to: CGPoint(x: v, y: 0)); grid.addLine(to: CGPoint(x: v, y: side))
-            grid.move(to: CGPoint(x: 0, y: v)); grid.addLine(to: CGPoint(x: side, y: v))
-        }
-        let mid = CGFloat(Self.loupeRadius) * Self.loupeCell
-        grid.addRect(CGRect(x: mid, y: mid, width: Self.loupeCell, height: Self.loupeCell))
-        loupeGrid.path = grid
-        loupeHex.fontSize = 11
-        loupeHex.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .medium)
-        loupeHex.foregroundColor = NSColor.white.cgColor
-        loupeHex.backgroundColor = NSColor.black.withAlphaComponent(0.72).cgColor
-        loupeHex.cornerRadius = 4
-        loupeHex.alignmentMode = .center
-        loupeHex.contentsScale = scale
-        loupeHex.frame = CGRect(x: 0, y: 0, width: side, height: 18)
-        loupeHost.addSublayer(loupeImage)
-        loupeHost.addSublayer(loupeGrid)
-        loupeHost.addSublayer(loupeHex)
+        buildLoupeLayers()
 
         for l in [frozenLayer, dim, hoverOutline, outline, handleLayer, sizeLabel, loupeHost] as [CALayer] {
             l.actions = ["position": NSNull(), "bounds": NSNull(), "path": NSNull(), "hidden": NSNull(), "contents": NSNull()]
@@ -275,7 +202,7 @@ final class SelectionOverlayView: NSView {
     }
 
     /// Repositions every layer from the current state.
-    private func refresh() {
+    func refresh() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -341,54 +268,6 @@ final class SelectionOverlayView: NSView {
         sizeLabel.isHidden = false
     }
 
-    // MARK: Loupe
-
-    /// The loupe shows while choosing (nothing selected yet, or a drag in progress).
-    private var loupeWanted: Bool {
-        guard frozen != nil, mouse != nil else { return false }
-        switch drag {
-        case .selecting: return true
-        case .none: return selection == nil
-        case .moving, .resizing: return false
-        }
-    }
-
-    private func updateLoupe() {
-        guard loupeWanted, let image = frozen, let p = mouse else { loupeHost.isHidden = true; return }
-        let r = Self.loupeRadius
-        let cx = min(max(Int((p.x * CGFloat(image.width) / bounds.width).rounded(.down)), 0), image.width - 1)
-        let cy = min(max(Int(((bounds.height - p.y) * CGFloat(image.height) / bounds.height).rounded(.down)), 0), image.height - 1)
-        let src = CaptureGeometry.loupeRect(centerX: cx, y: cy, radius: r, imageWidth: image.width, imageHeight: image.height)
-        guard !src.isEmpty, let crop = image.cropping(to: src) else { loupeHost.isHidden = true; return }
-
-        let cells = r * 2 + 1
-        if loupeContext == nil {
-            loupeContext = CGContext(data: nil, width: cells, height: cells, bitsPerComponent: 8, bytesPerRow: cells * 4,
-                                     space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        }
-        guard let ctx = loupeContext, let data = ctx.data else { return }
-        ctx.setFillColor(CGColor(gray: 0, alpha: 1))
-        ctx.fill(CGRect(x: 0, y: 0, width: cells, height: cells))
-        ctx.interpolationQuality = .none
-        // Cell (r, r) from the top-left is the pixel under the cursor.
-        let col = Int(src.minX) - (cx - r), rowFromTop = Int(src.minY) - (cy - r)
-        ctx.draw(crop, in: CGRect(x: col, y: cells - rowFromTop - crop.height, width: crop.width, height: crop.height))
-        let px = data.assumingMemoryBound(to: UInt8.self) + r * ctx.bytesPerRow + r * 4
-        let hex = CaptureGeometry.hex(r: px[0], g: px[1], b: px[2])
-
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        loupeImage.contents = ctx.makeImage()
-        loupeHex.string = hex
-        var origin = CGPoint(x: p.x + 22, y: p.y - 22 - loupeHost.bounds.height)
-        if origin.x + loupeHost.bounds.width > bounds.maxX { origin.x = p.x - 22 - loupeHost.bounds.width }
-        if origin.y < bounds.minY { origin.y = p.y + 22 }
-        loupeHost.position = origin
-        loupeHost.isHidden = false
-        CATransaction.commit()
-    }
-
     // MARK: Mouse
 
     private func local(_ event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
@@ -435,7 +314,8 @@ final class SelectionOverlayView: NSView {
 
     override func mouseMoved(with event: NSEvent) { pointerMoved(to: local(event)) }
 
-    private func pointerMoved(to p: CGPoint) {
+    func pointerMoved(to p: CGPoint) {
+        guard window?.isVisible == true else { return }
         mouse = p
         if let lt = liveText, let sel = selection, sel.contains(p), CaptureGeometry.handle(at: p, of: sel) == nil {
             lt.cursor(at: lt.convert(p, from: self)).set()
@@ -461,6 +341,7 @@ final class SelectionOverlayView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard !commitPending else { return }
         let p = local(event)
         onBegin?(self)
         mouse = p
@@ -471,7 +352,6 @@ final class SelectionOverlayView: NSView {
             // Outside: start a new selection.
             dropSession()
             selection = nil
-            pickedWindow = nil
         }
         hovered = hitWindow(at: p)
         drag = .selecting(anchor: CaptureGeometry.snap(p, scale: scale), started: false)
@@ -479,6 +359,7 @@ final class SelectionOverlayView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        guard !commitPending else { return }
         let p = local(event)
         mouse = p
         let flags = event.modifierFlags
@@ -527,7 +408,6 @@ final class SelectionOverlayView: NSView {
         let r = CaptureGeometry.clamp(w.frame.offsetBy(dx: -screenFrame.minX, dy: -screenFrame.minY), to: bounds)
         guard !r.isEmpty else { return }
         selection = snapped(r)
-        pickedWindow = w
         hovered = nil
         selectionFinished()
     }
@@ -542,10 +422,11 @@ final class SelectionOverlayView: NSView {
         switch mode {
         case .region:
             if copyOnSelect { commit(.copy) } else { beginSession() }
-        case .text: commit(.recognizeText)
+        case .text: commit(.copyAllText)
         case .pin: commit(.pin)
         case .scroll: commit(.scrollCapture)
-        case .window, .screen: commit(.copy)
+        case .window: commit(.copy)           // Return with nothing chosen (a click is `pick`'s .window commit)
+        case .screen: break                    // never gets an overlay
         }
     }
 
@@ -555,7 +436,7 @@ final class SelectionOverlayView: NSView {
 
     private func beginSession() {
         guard let sel = selection, let annotations else { return }
-        let s = annotations.makeSession(pointSize: sel.size, scale: imageScale)
+        let s = annotations.makeSession(pointSize: sel.size, scale: scale)
         s.onAction = { [weak self] action in
             MainActor.assumeIsolated { self?.commit(action) }
         }
@@ -595,71 +476,6 @@ final class SelectionOverlayView: NSView {
         s.setBackdrop(backdrop(for: sel))
     }
 
-    // MARK: Text in place
-
-    var isReadingInPlace: Bool { liveText != nil }
-
-    /// Covers the selection with the reading sweep; `showLiveText` fills it in.
-    func beginLiveText() {
-        guard let sel = selection, liveText == nil else { return }
-        let v = LiveTextView(frame: sel)
-        if let bar = session?.toolbar, bar.superview === self { addSubview(v, positioned: .below, relativeTo: bar) }
-        else { addSubview(v) }
-        liveText = v
-        liveStatus = "Reading text…"
-        refresh()
-    }
-
-    func showLiveText(_ result: ShotText) {
-        guard let v = liveText, let sel = selection else { return }
-        switch result {
-        case .text(let pieces, let plain):
-            let t = SelectableText(pieces: pieces, size: sel.size)
-            guard !t.isEmpty else { return showLiveText(.empty) }
-            liveTextPlain = plain
-            v.show(t)
-            liveStatus = "Drag to select · ⌘C copies (all if none) · Esc"
-            if let m = mouse { pointerMoved(to: m) }
-        case .code(let payload):
-            onCommit?(self, .copyText(payload, code: true))
-            return
-        case .empty, .failed:
-            endLiveText()
-            liveStatus = result.isFailure ? "Couldn't read the text" : "No text found"
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
-                guard let self, self.liveText == nil else { return }
-                self.liveStatus = nil
-                self.refresh()
-            }
-        }
-        refresh()
-    }
-
-    func endLiveText() {
-        guard let v = liveText else { return }
-        v.removeFromSuperview()
-        liveText = nil
-        liveTextPlain = ""
-        liveStatus = nil
-        refresh()
-    }
-
-    /// ⌘C / Return copy the selected text (all of it when nothing is selected), ⌘A selects all,
-    /// Esc and ⌘⇧T go back to the picture. Other keys go on to the toolbar's shortcuts.
-    private func handleLiveTextKey(_ event: NSEvent) -> Bool {
-        guard let v = liveText else { return false }
-        let f = event.modifierFlags
-        let ch = event.charactersIgnoringModifiers?.lowercased()
-        if event.keyCode == 53 || (f.contains(.command) && f.contains(.shift) && ch == "t") { endLiveText(); return true }
-        guard v.hasText else { return f.contains(.command) && ch == "c" }      // still reading: ⌘C waits
-        if (f.contains(.command) && ch == "c") || event.keyCode == 36 || event.keyCode == 76 {
-            onCommit?(self, .copyText(v.selectedText ?? liveTextPlain, code: false))
-            return true
-        }
-        if f.contains(.command) && ch == "a" { v.selectAll(); return true }
-        return false
-    }
-
     // MARK: Keys
 
     override func keyDown(with event: NSEvent) {
@@ -667,12 +483,33 @@ final class SelectionOverlayView: NSView {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        event.modifierFlags.contains(.command) ? handleKey(event) : false
+        guard event.modifierFlags.contains(.command) else { return false }
+        // Typing in a text box: the text view gets ⌘C / ⌘V / ⌘X / ⌘A / ⌘Z, not the overlay's shortcuts.
+        if session?.isEditing == true { return super.performKeyEquivalent(with: event) || editingKey(event) }
+        return handleKey(event)
+    }
+
+    /// There is no main menu with an Edit menu (a menu-bar app), so nothing routes these to the text
+    /// view by itself: send them down the responder chain from here.
+    private func editingKey(_ event: NSEvent) -> Bool {
+        let shift = event.modifierFlags.contains(.shift)
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "c": return NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: self)
+        case "x": return NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: self)
+        case "v": return NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: self)
+        case "a": return NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: self)
+        case "z":
+            guard let manager = window?.firstResponder?.undoManager else { return true }
+            if shift { manager.redo() } else { manager.undo() }
+            return true
+        default: return false
+        }
     }
 
     private func handleKey(_ event: NSEvent) -> Bool {
         if liveText != nil, handleLiveTextKey(event) { return true }
         if let s = session, s.handleKey(event) { return true }
+        if session?.isEditing == true { return false }                // the text box owns the rest
         let cmd = event.modifierFlags.contains(.command)
         if cmd {
             guard selection != nil else { return false }
@@ -680,7 +517,7 @@ final class SelectionOverlayView: NSView {
             case "c": commit(.copy)
             case "s": commit(.save)
             case "p": commit(.pin)
-            case "t": commit(.recognizeText)
+            case "t": commit(.copyAllText)
             default: return false
             }
             return true
@@ -691,7 +528,6 @@ final class SelectionOverlayView: NSView {
         case 36, 76:                                                // Return, Enter
             if selection == nil {                                   // nothing chosen: the whole display
                 selection = bounds
-                pickedWindow = nil
                 if mode == .region && !copyOnSelect { commit(.copy) } else { selectionFinished() }
                 refresh()
             } else {
@@ -720,7 +556,7 @@ final class SelectionOverlayView: NSView {
     /// What Return does with the current selection.
     private var defaultAction: ScreenshotAction {
         switch mode {
-        case .text: .recognizeText
+        case .text: .copyAllText
         case .pin: .pin
         case .scroll: .scrollCapture
         default: .copy

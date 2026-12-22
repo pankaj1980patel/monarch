@@ -22,7 +22,9 @@ enum AppIcons {
     /// The bundle path (an app without a bundle falls back to its executable, then its process).
     private static func appKey(_ pid: pid_t, _ app: NSRunningApplication?) -> String {
         if let k = appOf[pid] { return k }
-        let k = app?.bundleURL?.path ?? app?.executableURL?.path ?? "pid \(pid)"
+        // A process that's gone isn't remembered: nothing would ever `forget` it.
+        guard let app else { return "pid \(pid)" }
+        let k = app.bundleURL?.path ?? app.executableURL?.path ?? "pid \(pid)"
         appOf[pid] = k
         return k
     }

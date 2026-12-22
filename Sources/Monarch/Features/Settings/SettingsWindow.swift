@@ -179,11 +179,11 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     private func apply(_ changes: [String: Any]) {
         let problem = host?.settingsApply(changes)
         show(notice: problem)
-        if problem != nil { refresh2() }
+        if problem != nil { resyncControls() }
     }
 
     /// Back to what the file really says after a failed write (so a checkbox doesn't lie).
-    private func refresh2() {
+    private func resyncControls() {
         let (c, err) = ConfigurationStore.load()
         guard err == nil else { return }
         cross.state = c.crossScreenFocus ? .on : .off; hover.state = c.sameAppHover ? .on : .off

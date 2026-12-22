@@ -17,7 +17,11 @@ final class PinOverlays {
     private let engine: WindowEngine
     private var overlays: [CGWindowID: PinOverlay] = [:]
     private var timer: Timer?
+    private var timerInterval: TimeInterval = 0
     private var activation: NSObjectProtocol?
+    /// Screen Recording is allowed. Read on app activation (when the user may have just
+    /// changed it in System Settings), not on every refresh.
+    private var permitted = WindowPreviews.allowed
     /// The window, at this frame (AX, top-left), is showing where it belongs: not parked,
     /// minimized, hidden or off screen.
     var isShowing: (CGWindowID, CGRect) -> Bool = { _, _ in false }
@@ -30,7 +34,10 @@ final class PinOverlays {
         self.engine = engine
         activation = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
+            MainActor.assumeIsolated {
+                self?.permitted = WindowPreviews.allowed
+                self?.refresh()
+            }
         }
         engine.onFocus { [unowned self] _ in refresh() }
         engine.onUpdate { [unowned self] w in if overlays[w.id] != nil { refresh() } }
@@ -38,33 +45,47 @@ final class PinOverlays {
 
     /// The pinned windows: copies made for new ones, removed for the rest.
     func set(_ ids: [CGWindowID]) {
-        for (id, o) in overlays where !ids.contains(id) { o.remove(); overlays[id] = nil }
+        for (id, o) in overlays where !ids.contains(id) { o.remove(); overlays[id] = nil; PinStream.forget(id) }
         for id in ids where overlays[id] == nil {
             guard let w = engine.windows[id] else { continue }
+            if permitted { PinStream.warm(id) }                  // so the first show doesn't wait for the lookup
             let o = PinOverlay(target: id, pid: w.pid)
             o.onClick = { [weak self] id in self?.onClick?(id) }
             o.onMenu = { [weak self] id, p in self?.onMenu?(id, p) }
             overlays[id] = o
         }
-        if overlays.isEmpty { timer?.invalidate(); timer = nil }
-        else if timer == nil {
-            // Follows the window as it moves or resizes, and catches what no notification
-            // reports (a workspace switch parking it, a restore finishing).
-            timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refresh() }
-            }
-        }
+        permitted = WindowPreviews.allowed
         refresh()
+    }
+
+    /// Follows the window as it moves or resizes, and catches what no notification reports (a
+    /// workspace switch parking it, a restore finishing). Quick while a copy shows or a pinned
+    /// app is behind; otherwise engine updates and app activations drive refreshes and this is
+    /// only a slow safety net, so the window server isn't asked four times a second for nothing.
+    private func updateTimer(front: pid_t?) {
+        guard !overlays.isEmpty else { timer?.invalidate(); timer = nil; timerInterval = 0; return }
+        let fast = PinVisibility.needsFastPolling(anyVisible: overlays.values.contains { $0.isVisible },
+                                                  anyOwnerBehind: overlays.values.contains { $0.pid != front })
+        let interval: TimeInterval = fast ? 0.25 : 1
+        guard timer == nil || interval != timerInterval else { return }
+        timer?.invalidate()
+        timerInterval = interval
+        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
     }
 
     /// Shows each copy while its window shows and another app is in front.
     func refresh() {
-        guard !overlays.isEmpty else { return }
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        let allowed = WindowPreviews.allowed
+        defer { updateTimer(front: front) }
+        guard !overlays.isEmpty else { return }
         for (id, o) in overlays {
-            if allowed, o.pid != front, !o.isHeld, let f = WindowList.frame(of: id), isShowing(id, f) { o.show(over: f) }
-            else { o.hide() }
+            var frame: CGRect?
+            // The window server is asked last, only if everything cheaper says the copy could show.
+            let show = PinVisibility.decide(permitted: permitted, ownerIsFront: o.pid == front, held: o.isHeld,
+                                            windowShowing: { frame = WindowList.frame(of: id); return frame.map { isShowing(id, $0) } ?? false }())
+            if show, let frame { o.show(over: frame) } else { o.hide() }
         }
     }
 
@@ -138,6 +159,7 @@ final class PinOverlay: NSPanel {
         guard !isVisible else { return }
         shownAt = ProcessInfo.processInfo.systemUptime
         orderFrontRegardless()
+        stream?.stop()                      // never two streams for one copy
         let s = PinStream(id: target) { [weak self] frame in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.draw(frame) } }
         }
@@ -194,115 +216,4 @@ final class PinOverlay: NSPanel {
 /// Takes the first click even though Monarch isn't the active app.
 private final class ClickView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-}
-
-/// The capture stream behind one copy, off the main thread.
-final class PinStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
-    struct Frame: @unchecked Sendable { let buffer: CVPixelBuffer; let surface: IOSurfaceRef }
-
-    private let id: CGWindowID
-    private let deliver: @Sendable (Frame) -> Void
-    private let queue = DispatchQueue(label: "dev.monarch.pin", qos: .userInteractive)
-    private let lock = NSLock()
-    private var stream: SCStream?
-    private var stopped = false
-    private var scale: CGFloat = 2
-    /// The latest size asked for, and the one the stream was last configured with. Updates
-    /// run one at a time until they match, so neither a resize while the stream is starting
-    /// nor two quick resizes can leave the copy at an older size.
-    private var size: CGSize = .zero
-    private var applied: CGSize = .zero
-    private var updating = false
-
-    init(id: CGWindowID, deliver: @escaping @Sendable (Frame) -> Void) {
-        self.id = id
-        self.deliver = deliver
-    }
-
-    func start(size: CGSize) {
-        lock.withLock { self.size = size }
-        Task.detached(priority: .userInitiated) { [self] in
-            guard let all = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false),
-                  let window = all.windows.first(where: { $0.windowID == self.id }) else {
-                Log.info(.workspaces, "pin \(self.id): ScreenCaptureKit doesn't know the window")
-                return
-            }
-            let filter = SCContentFilter(desktopIndependentWindow: window)
-            let scale = CGFloat(filter.pointPixelScale) >= 1 ? CGFloat(filter.pointPixelScale) : 2
-            let s = SCStream(filter: filter, configuration: Self.configuration(size, scale), delegate: self)
-            do { try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: self.queue) }
-            catch { Log.error(.workspaces, "pin \(self.id): \(error)"); return }
-            let go = self.lock.withLock { () -> Bool in
-                guard !self.stopped else { return false }
-                self.stream = s
-                self.scale = scale
-                self.applied = size
-                self.updating = true
-                return true
-            }
-            guard go else { return }
-            await self.applySize()
-            do { try await s.startCapture() } catch { Log.error(.workspaces, "pin \(self.id): capture didn't start: \(error)") }
-        }
-    }
-
-    func resize(_ size: CGSize) {
-        let go = lock.withLock { () -> Bool in
-            self.size = size
-            guard stream != nil, !updating else { return false }    // the running update picks it up
-            updating = true
-            return true
-        }
-        if go { Task.detached(priority: .userInitiated) { [self] in await self.applySize() } }
-    }
-
-    /// Brings the stream to the latest size, one update at a time. Called with `updating` set.
-    private func applySize() async {
-        while true {
-            let next = lock.withLock { () -> (SCStream, CGSize, CGFloat)? in
-                guard let s = stream, !stopped, size != applied else { updating = false; return nil }
-                applied = size
-                return (s, size, scale)
-            }
-            guard let (s, size, scale) = next else { return }
-            try? await s.updateConfiguration(Self.configuration(size, scale))
-        }
-    }
-
-    func stop() {
-        let s = lock.withLock { () -> SCStream? in
-            stopped = true
-            defer { stream = nil }
-            return stream
-        }
-        s?.stopCapture { _ in }
-    }
-
-    private static func configuration(_ size: CGSize, _ scale: CGFloat) -> SCStreamConfiguration {
-        let c = SCStreamConfiguration()
-        c.width = max(1, Int(size.width * scale))
-        c.height = max(1, Int(size.height * scale))
-        c.captureResolution = .best
-        c.scalesToFit = true
-        c.showsCursor = false
-        c.ignoreShadowsSingleWindow = true
-        c.capturesAudio = false
-        c.pixelFormat = kCVPixelFormatType_32BGRA
-        c.queueDepth = 5
-        c.minimumFrameInterval = CMTime(value: 1, timescale: 30)
-        return c
-    }
-
-    func stream(_ stream: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .screen,
-              let info = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
-              let status = info.first?[.status] as? Int, status == SCFrameStatus.complete.rawValue,
-              let buffer = CMSampleBufferGetImageBuffer(sb),
-              let surface = CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue() else { return }
-        deliver(Frame(buffer: buffer, surface: surface))
-    }
-
-    func stream(_ stream: SCStream, didStopWithError error: Error) {
-        Log.info(.workspaces, "pin \(id): capture stopped: \(error.localizedDescription)")
-    }
 }

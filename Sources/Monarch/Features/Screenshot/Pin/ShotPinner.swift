@@ -100,8 +100,24 @@ private final class ShotPinView: NSView {
         layer?.contentsGravity = .resize
         layer?.magnificationFilter = .linear
         layer?.minificationFilter = .trilinear
-        layer?.contents = image
-        layer?.contentsScale = max(CGFloat(image.width) / max(baseSize.width, 1), 1)
+        layer?.contents = Self.displayable(image)
+    }
+
+    /// Core Animation can't hold a texture taller than this; a scrolling capture can be taller.
+    /// The layer gets a smaller copy (same aspect); copy and save still use the full picture.
+    private static let maxTextureSide = 16_000
+
+    private static func displayable(_ image: CGImage) -> CGImage {
+        let longest = max(image.width, image.height)
+        guard longest > maxTextureSide else { return image }
+        let k = Double(maxTextureSide) / Double(longest)
+        let w = max(1, Int((Double(image.width) * k).rounded())), h = max(1, Int((Double(image.height) * k).rounded()))
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return image }
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return ctx.makeImage() ?? image
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -261,14 +277,4 @@ private final class ShotPinView: NSView {
     @objc private func pickOpacity(_ sender: NSMenuItem) { setOpacity(CGFloat(sender.tag) / 100) }
     @objc private func closePin() { onClose?() }
     @objc private func closeAllPins() { onCloseAll?() }
-}
-
-/// PNG encoding, usable from any thread.
-enum ShotImageFile {
-    static func pngData(_ image: CGImage) -> Data? {
-        let data = NSMutableData()
-        guard let dest = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(dest, image, nil)
-        return CGImageDestinationFinalize(dest) ? data as Data : nil
-    }
 }

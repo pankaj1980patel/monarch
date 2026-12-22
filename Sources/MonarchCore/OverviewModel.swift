@@ -10,6 +10,10 @@ public enum OverviewModel {
         /// Windows, top-most first.
         public let windows: [UInt32]
 
+        public init(workspace: Int, isPlus: Bool, isActive: Bool, windows: [UInt32]) {
+            self.workspace = workspace; self.isPlus = isPlus; self.isActive = isActive; self.windows = windows
+        }
+
         /// The same card with only the windows `keep` returns true for (search).
         public func keeping(_ keep: (UInt32) -> Bool) -> Card {
             Card(workspace: workspace, isPlus: isPlus, isActive: isActive, windows: windows.filter(keep))
@@ -40,29 +44,12 @@ public enum OverviewModel {
         return out
     }
 
-    /// Workspace for a digit key, by key code (so ⇧ doesn't turn "1" into "!", and any
-    /// keyboard layout's top row works): 1–9, 0 = 10; the keypad too. Nil for other keys.
-    public static func workspace(forKeyCode code: Int) -> Int? {
-        switch code {
-        case 18, 83: 1
-        case 19, 84: 2
-        case 20, 85: 3
-        case 21, 86: 4
-        case 23, 87: 5
-        case 22, 88: 6
-        case 26, 89: 7
-        case 28, 91: 8
-        case 25, 92: 9
-        case 29, 82: 10
-        default: nil
-        }
-    }
 
     /// What a digit key does in the overview: with a window selected and ⇧ (or Space) held,
     /// send that window to workspace N of its display; otherwise show workspace N.
     public enum DigitAction: Equatable, Sendable { case show(Int), send(Int) }
     public static func digitAction(keyCode: Int, shift: Bool, carrying: Bool, windowSelected: Bool) -> DigitAction? {
-        guard let n = workspace(forKeyCode: keyCode) else { return nil }
+        guard let n = KeyCodes.workspace(forKeyCode: keyCode) else { return nil }
         return (shift || carrying) && windowSelected ? .send(n) : .show(n)
     }
 
@@ -72,6 +59,10 @@ public enum OverviewModel {
         public let rowHeight: CGFloat
         public let rowsTop: CGFloat         // first row's offset inside a card
         public let maxRows: Int             // window rows that fit in a card
+
+        public init(cols: Int, cardFrames: [CGRect], rowHeight: CGFloat, rowsTop: CGFloat, maxRows: Int) {
+            self.cols = cols; self.cardFrames = cardFrames; self.rowHeight = rowHeight; self.rowsTop = rowsTop; self.maxRows = maxRows
+        }
     }
 
     /// Grid of cards (sized to fit the screen): 4 columns on wide
@@ -80,8 +71,9 @@ public enum OverviewModel {
         let m: CGFloat = 44, gap: CGFloat = 22, top: CGFloat = 92, rowH: CGFloat = 40
         let cols = max(1, min(n, size.width >= 1700 ? 4 : 3))
         let rowsN = max(1, Int((Double(n) / Double(cols)).rounded(.up)))
-        let cw = (size.width - 2 * m - CGFloat(cols - 1) * gap) / CGFloat(cols)
-        let ch = min(460, (size.height - top - m - CGFloat(rowsN - 1) * gap) / CGFloat(rowsN))
+        // Never negative: a tiny display gets empty cards, not inverted ones.
+        let cw = max(0, (size.width - 2 * m - CGFloat(cols - 1) * gap) / CGFloat(cols))
+        let ch = max(0, min(460, (size.height - top - m - CGFloat(rowsN - 1) * gap) / CGFloat(rowsN)))
         let gridW = CGFloat(cols) * cw + CGFloat(cols - 1) * gap
         let x0 = (size.width - gridW) / 2
         let frames = (0..<n).map { i in

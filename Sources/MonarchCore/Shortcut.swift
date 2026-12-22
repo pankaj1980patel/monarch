@@ -10,7 +10,11 @@ public struct Shortcut: Sendable, Equatable, Hashable, CustomStringConvertible {
 
     public let keyCode: UInt32
     public let modifiers: UInt32
+    /// As written ("enter" and "return" are the same key): not part of equality.
     public let keyName: String
+
+    public static func == (a: Shortcut, b: Shortcut) -> Bool { a.keyCode == b.keyCode && a.modifiers == b.modifiers }
+    public func hash(into h: inout Hasher) { h.combine(keyCode); h.combine(modifiers) }
 
     public init?(_ text: String) {
         var mods: UInt32 = 0

@@ -90,8 +90,8 @@ final class AnnotationToolbar: NSVisualEffectView {
         undoButton.onClick = { [weak self] in self?.onUndo?() }
         place(undoButton, width: 26, height: 26)
         let actions: [(String, String, ScreenshotAction)] = [
-            ("text.viewfinder", "Copy all its text (⌘T)", .recognizeText),
-            ("text.magnifyingglass", "Select its text right on the shot (⌘⇧T)", .showTranscript),
+            ("text.viewfinder", "Copy all its text (⌘T)", .copyAllText),
+            ("text.magnifyingglass", "Select its text right on the shot (⌘⇧T)", .selectText),
             ("pin", "Pin above windows (⌘P)", .pin),
             ("arrow.up.and.down.text.horizontal", "Scrolling capture", .scrollCapture),
             ("square.and.arrow.down", "Save (⌘S)", .save),
@@ -135,12 +135,35 @@ final class AnnotationToolbar: NSVisualEffectView {
     func setCanUndo(_ can: Bool) { undoButton.isEnabledLook = can }
 }
 
-/// A flat icon button that lights up when on.
+/// A toolbar control: clickable, reports hover (for the tip), never takes keyboard focus.
 @MainActor
-final class ChromeButton: NSView {
+class HoverableView: NSView {
     var onClick: (() -> Void)?
     var onHover: ((NSView, Bool) -> Void)?
     var isOn = false { didSet { needsDisplay = true } }
+
+    /// Subclasses that look different under the pointer.
+    func hoverChanged(_ inside: Bool) {}
+    var isClickable: Bool { true }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var acceptsFirstResponder: Bool { false }
+
+    override func updateTrackingAreas() {
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+    override func mouseEntered(with event: NSEvent) { hoverChanged(true); onHover?(self, true) }
+    override func mouseExited(with event: NSEvent) { hoverChanged(false); onHover?(self, false) }
+    override func mouseDown(with event: NSEvent) {
+        onHover?(self, false)
+        if isClickable { onClick?() }
+    }
+}
+
+/// A flat icon button that lights up when on.
+@MainActor
+final class ChromeButton: HoverableView {
     var isEnabledLook = true { didSet { needsDisplay = true; alphaValue = isEnabledLook ? 1 : 0.4 } }
     /// The SF Symbol, white through its palette: drawn as vector at whatever scale the screen
     /// has. (Tinting it into a bitmap first made it blurry or blocky, cached at the wrong scale.)
@@ -155,8 +178,8 @@ final class ChromeButton: NSView {
         setAccessibilityRole(.button)
     }
 
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override var acceptsFirstResponder: Bool { false }
+    override var isClickable: Bool { isEnabledLook }
+    override func hoverChanged(_ inside: Bool) { hovering = inside }
 
     override func draw(_ dirtyRect: NSRect) {
         if isOn || hovering {
@@ -169,28 +192,13 @@ final class ChromeButton: NSView {
                                           width: image.size.width, height: image.size.height), options: .alignAllEdgesNearest)
         image.draw(in: r)
     }
-
-    override func updateTrackingAreas() {
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
-    }
-    override func mouseEntered(with event: NSEvent) { hovering = true; onHover?(self, true) }
-    override func mouseExited(with event: NSEvent) { hovering = false; onHover?(self, false) }
-    override func mouseDown(with event: NSEvent) {
-        onHover?(self, false)
-        if isEnabledLook { onClick?() }
-    }
 }
 
 @MainActor
-final class SwatchView: NSView {
-    var onClick: (() -> Void)?
-    var isOn = false { didSet { needsDisplay = true } }
+final class SwatchView: HoverableView {
     private let color: NSColor
     init(color: NSColor) { self.color = color; super.init(frame: .zero) }
     required init?(coder: NSCoder) { fatalError("not used") }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override var acceptsFirstResponder: Bool { false }
     override func draw(_ dirtyRect: NSRect) {
         let dot = CGRect(x: bounds.midX - 7, y: bounds.midY - 7, width: 14, height: 14)
         color.setFill(); NSBezierPath(ovalIn: dot).fill()
@@ -201,25 +209,13 @@ final class SwatchView: NSView {
             let ring = NSBezierPath(ovalIn: dot.insetBy(dx: -3, dy: -3)); ring.lineWidth = 1.5; ring.stroke()
         }
     }
-    var onHover: ((NSView, Bool) -> Void)?
-    override func updateTrackingAreas() {
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
-    }
-    override func mouseEntered(with event: NSEvent) { onHover?(self, true) }
-    override func mouseExited(with event: NSEvent) { onHover?(self, false) }
-    override func mouseDown(with event: NSEvent) { onHover?(self, false); onClick?() }
 }
 
 @MainActor
-final class DotView: NSView {
-    var onClick: (() -> Void)?
-    var isOn = false { didSet { needsDisplay = true } }
+final class DotView: HoverableView {
     private let diameter: CGFloat
     init(diameter: CGFloat) { self.diameter = diameter; super.init(frame: .zero) }
     required init?(coder: NSCoder) { fatalError("not used") }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override var acceptsFirstResponder: Bool { false }
     override func draw(_ dirtyRect: NSRect) {
         if isOn {
             NSColor.white.withAlphaComponent(0.28).setFill()
@@ -228,14 +224,6 @@ final class DotView: NSView {
         NSColor.white.setFill()
         NSBezierPath(ovalIn: CGRect(x: bounds.midX - diameter / 2, y: bounds.midY - diameter / 2, width: diameter, height: diameter)).fill()
     }
-    var onHover: ((NSView, Bool) -> Void)?
-    override func updateTrackingAreas() {
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
-    }
-    override func mouseEntered(with event: NSEvent) { onHover?(self, true) }
-    override func mouseExited(with event: NSEvent) { onHover?(self, false) }
-    override func mouseDown(with event: NSEvent) { onHover?(self, false); onClick?() }
 }
 
 /// A small dark label above (or below) a toolbar control, inside the overlay. Shows after a

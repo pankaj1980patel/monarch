@@ -113,6 +113,7 @@ public enum ConfigTemplate {
         .init(key: "screenshotFormat", doc: ["File type of saved screenshots: \"png\" | \"jpeg\" | \"heic\""]),
         .init(key: "screenshotThumbnail", doc: ["After a capture, a small preview in the corner: click to open it, drag it into an app. true | false"]),
         .init(key: "screenshotCopyOnSelect", doc: ["Region capture (⌘⇧ X): letting go of the mouse copies at once, without the annotation toolbar. true | false"]),
+        .init(key: "touchBarBrightness", doc: ["Touch Bar: a ☀ button at its right end opens a brightness slider per display and Auto. true | false"]),
         .init(key: "terminalApp", doc: ["Bundle id of the app the app.terminal action opens, e.g. \"com.apple.Terminal\"."]),
         .init(key: "scratchpadApp", doc: ["Bundle id the scratchpad (⌥ `) uses while no window is marked. \"\" = none."]),
         .init(key: "axTimeout", doc: ["Seconds an Accessibility call may wait for a slow app. 0.05 … 5"]),

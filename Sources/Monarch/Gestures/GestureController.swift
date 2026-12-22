@@ -111,7 +111,7 @@ final class GestureController {
         bridge.update(config: c)
         let was = wantRunning
         wantRunning = active && c.enabled && !incompatible
-        conflicts = Dock.conflicts()
+        if wantRunning && !was { conflicts = Dock.conflicts() }     // else read when the menu opens
         if wantRunning { bridge.start() } else { epoch.bump(); handle(bridge.stop(), at: PerformanceMonitor.now()) }
         if wantRunning != was {
             Log.notice(.gestures, wantRunning ? "gestures on: \(bridge.deviceCount) trackpad(s)" + (conflicts.isEmpty ? "" : ", \(conflicts.count) macOS gesture conflict(s)") : "gestures off")
@@ -134,7 +134,8 @@ final class GestureController {
         let out = bridge.isRunning ? (stop ? bridge.stop() : bridge.restart()) : GestureOutput()
         if !stop && !bridge.isRunning && wantRunning { bridge.start() }
         cancelInteraction()
-        if out.lifted { overview.gesture(active: false, guardSeconds: config.clickGuard); appExpose.gesture(active: false, guardSeconds: config.clickGuard) }
+        if out.lifted { setGestureActive(false) }
+        syncScrollBlocker()                                       // the device list may have changed
         note("reset (\(reason))")
     }
 
@@ -155,7 +156,7 @@ final class GestureController {
     // MARK: Events
 
     private func handle(_ out: GestureOutput, at t: Double) {
-        if out.began { overview.gesture(active: true, guardSeconds: config.clickGuard); appExpose.gesture(active: true, guardSeconds: config.clickGuard) }
+        if out.began { setGestureActive(true) }
         if let s = out.locked { locked(s, at: t) }
         if let s = out.crossed { crossed(s, at: t) }
         if let s = out.ended { ended(s, at: t) }
@@ -163,8 +164,14 @@ final class GestureController {
             if case let .overview(opening, _) = interactive { finishOverview(open: !opening, velocity: 0) }   // never left hanging: undo
             interactive = .none
             stopTicker()
-            overview.gesture(active: false, guardSeconds: config.clickGuard); appExpose.gesture(active: false, guardSeconds: config.clickGuard)
+            setGestureActive(false)
         }
+    }
+
+    /// A gesture is under way (fingers down) or over: both overlays guard their clicks.
+    private func setGestureActive(_ active: Bool) {
+        overview.gesture(active: active, guardSeconds: config.clickGuard)
+        appExpose.gesture(active: active, guardSeconds: config.clickGuard)
     }
 
     private func locked(_ s: SwipeSample, at t: Double) {

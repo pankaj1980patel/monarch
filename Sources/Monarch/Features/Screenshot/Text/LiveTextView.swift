@@ -44,7 +44,6 @@ final class LiveTextView: NSView {
         anchor = 0; caret = 0
         sweep.removeAllAnimations()
         sweep.removeFromSuperlayer()
-        window?.invalidateCursorRects(for: self)
         needsDisplay = true
     }
 
@@ -54,9 +53,10 @@ final class LiveTextView: NSView {
         needsDisplay = true
     }
 
-    /// The selected characters, nil when nothing is selected.
+    /// The selected characters; nil when nothing (or everything) is selected, so the caller
+    /// copies all of it with its layout kept.
     var selectedText: String? {
-        guard let text, !selection.isEmpty else { return nil }
+        guard let text, !selection.isEmpty, selection != text.all else { return nil }
         let s = text.text(in: selection).trimmingCharacters(in: .whitespacesAndNewlines)
         return s.isEmpty ? nil : s
     }
@@ -96,12 +96,7 @@ final class LiveTextView: NSView {
         ctx.fillPath()
     }
 
-    override func resetCursorRects() {
-        guard let text else { return }
-        addCursorRect(bounds, cursor: .arrow)
-        for r in text.wordRects { addCursorRect(r.insetBy(dx: -3, dy: -3), cursor: .iBeam) }
-    }
-
+    /// The overlay sets the cursor on every move (I-beam over text), so no cursor rects here.
     func cursor(at p: CGPoint) -> NSCursor {
         guard let text else { return .arrow }
         return text.isText(at: p) ? .iBeam : .arrow

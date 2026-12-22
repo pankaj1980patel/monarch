@@ -69,6 +69,7 @@ fi
 # --- signing identity (one time) -------------------------------------------------
 ensure_identity() {
   mkdir -p "$SUPPORT"
+  chmod 700 "$SUPPORT"                   # it holds the signing keychain password
   if [[ ! -f "$KEYCHAIN" && -f "$SIGNING_BACKUP/signing.keychain-db" && -f "$SIGNING_BACKUP/signing-keychain.password" ]]; then
     echo "→ restoring \"$IDENTITY\" from $SIGNING_BACKUP"
     (umask 077; cp "$SIGNING_BACKUP/signing.keychain-db" "$KEYCHAIN"; cp "$SIGNING_BACKUP/signing-keychain.password" "$KEYPASS_FILE")

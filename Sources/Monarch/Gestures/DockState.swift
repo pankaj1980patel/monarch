@@ -208,13 +208,13 @@ final class DockState {
               let hk = all["33"] as? [String: Any], (hk["enabled"] as? NSNumber)?.boolValue == true,
               let p = (hk["value"] as? [String: Any])?["parameters"] as? [NSNumber], p.count == 3 else { return false }
         let key = CGKeyCode(p[1].intValue)
-        let m = p[2].uint64Value
+        let m = SymbolicHotKeyModifiers(mask: p[2].uint64Value)
         var flags = CGEventFlags()
-        if m & 0x20000 != 0 { flags.insert(.maskShift) }
-        if m & 0x40000 != 0 { flags.insert(.maskControl) }
-        if m & 0x80000 != 0 { flags.insert(.maskAlternate) }
-        if m & 0x100000 != 0 { flags.insert(.maskCommand) }
-        if m & 0x800000 != 0 { flags.insert(.maskSecondaryFn) }
+        if m.shift { flags.insert(.maskShift) }
+        if m.control { flags.insert(.maskControl) }
+        if m.option { flags.insert(.maskAlternate) }
+        if m.command { flags.insert(.maskCommand) }
+        if m.function { flags.insert(.maskSecondaryFn) }
         let src = CGEventSource(stateID: .hidSystemState)
         guard let down = CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: true),
               let up = CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: false) else { return false }
@@ -245,12 +245,13 @@ enum Dock {
     static func conflicts() -> [String] {
         func value(_ key: String, _ domains: [String]) -> Int {
             for d in domains {
-                CFPreferencesAppSynchronize(d as CFString)
                 if let n = CFPreferencesCopyAppValue(key as CFString, d as CFString) as? NSNumber { return n.intValue }
             }
             return 0
         }
         let pads = ["com.apple.AppleMultitouchTrackpad", "com.apple.driver.AppleBluetoothMultitouch.trackpad"]
+        // Each domain is synchronized once, not once per key.
+        for d in pads + ["com.apple.dock"] { CFPreferencesAppSynchronize(d as CFString) }
         var out: [String] = []
         if value("TrackpadFourFingerHorizSwipeGesture", pads) == 2 {
             out.append("4-finger ←/→ also swipes between full-screen apps")

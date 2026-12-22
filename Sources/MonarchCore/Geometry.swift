@@ -10,8 +10,12 @@ public struct Display: Sendable, Equatable {
     public let frame: CGRect
     /// Display minus menu bar and Dock.
     public let visibleFrame: CGRect
-    /// Stable display UUID (CGDisplayCreateUUIDFromDisplayID).
+    /// macOS's UUID for the display, stable across reconnects; "display-<id>" when macOS gives
+    /// none, so such displays still get state of their own (see `hasStableUUID`).
     public let uuid: String
+    /// False for the "display-<id>" stand-in: display ids change across reconnects, so nothing
+    /// meant to outlive the connection should be saved under it.
+    public let hasStableUUID: Bool
 
     public init(id: UInt32, name: String, isBuiltin: Bool, frame: CGRect, visibleFrame: CGRect, uuid: String = "") {
         self.id = id
@@ -19,7 +23,8 @@ public struct Display: Sendable, Equatable {
         self.isBuiltin = isBuiltin
         self.frame = frame
         self.visibleFrame = visibleFrame
-        self.uuid = uuid
+        self.uuid = uuid.isEmpty ? "display-\(id)" : uuid
+        self.hasStableUUID = !uuid.isEmpty
     }
 }
 

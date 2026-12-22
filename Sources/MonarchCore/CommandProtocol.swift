@@ -34,6 +34,10 @@ public enum CommandProtocol {
                 // The switcher stays open while ⌘ is held and closes when it's released: from a
                 // terminal ⌘ isn't held, so it would stay open, taking ⌘W / ⌘Q from every app.
                 guard !a.isSwitcherAction else { return .failure(CommandError("\(t) works only from its keys (it needs ⌘ held)")) }
+                // Any program of this user can use the socket: it must not get a picture of the
+                // screen through Monarch's Screen Recording permission without the user choosing
+                // one. The other screenshot modes wait for the user to select something.
+                guard a != .screenshotScreen else { return .failure(CommandError("\(t) works only from its keys or the menu")) }
                 return .success(.action(a))
             }
             return .failure(CommandError("unknown action \"\(t)\" (monarch list shows them)"))
@@ -70,9 +74,11 @@ public enum CommandProtocol {
         return (first == "ok" ? 0 : 1, String(body))
     }
 
-    /// Every action name, one per line.
-    /// Every action the command can run (not the switcher's: see `parse`).
-    public static func listText() -> String { Action.allCases.filter { !$0.isSwitcherAction }.map(\.rawValue).joined(separator: "\n") }
+    /// Every action the command can run, one per line (not the switcher's or the full-screen
+    /// capture: see `parse`).
+    public static func listText() -> String {
+        Action.allCases.filter { !$0.isSwitcherAction && $0 != .screenshotScreen }.map(\.rawValue).joined(separator: "\n")
+    }
 
     public static let helpText = """
     monarch: control the running Monarch from a terminal, Raycast, Alfred or Shortcuts.

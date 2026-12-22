@@ -2,6 +2,8 @@ import Foundation
 
 /// Ordering and selection rules of the ⌘Tab switcher, kept pure so they can be checked.
 public enum SwitcherLogic {
+    /// Most entries the panel lists: 20 tiles of 116 pt fill a wide screen, so more would only
+    /// shrink the icons and cost drawing. Minimized windows count against it (see `appendingMinimized`).
     public static let maxItems = 20
 
     /// The switcher list: the focused window first (if allowed), then most recently used,

@@ -84,7 +84,9 @@ final class TrackedApp: @unchecked Sendable {
             let app = Unmanaged<TrackedApp>.fromOpaque(refcon).takeUnretainedValue()
             app.receive(notification as String, AXRef(element))
         }
-        if AXObserverCreate(pid, callback, &obs) == .success, let obs {
+        // Monarch's own windows aren't tracked (only its element and queue are used, to snap
+        // them), so no observer for it.
+        if pid != ProcessInfo.processInfo.processIdentifier, AXObserverCreate(pid, callback, &obs) == .success, let obs {
             observer = obs
             CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(obs), .commonModes)
         } else {
@@ -93,13 +95,22 @@ final class TrackedApp: @unchecked Sendable {
     }
 
     /// Stops notifications. Must run on the main thread (same run loop the source is on).
+    /// Every app the engine lets go of is invalidated first: the observer's refcon is unretained.
     @MainActor
     func invalidate() {
         isLive.store(false, ordering: .sequentiallyConsistent)
+        removeSource()
+    }
+
+    private func removeSource() {
         if let observer {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
         }
     }
+
+    /// Safety net: the source must never outlive the object its refcon points to. Removing a
+    /// source twice (after `invalidate`) does nothing; run loops accept this from any thread.
+    deinit { removeSource() }
 
     private var refcon: UnsafeMutableRawPointer { Unmanaged.passUnretained(self).toOpaque() }
 
@@ -168,12 +179,34 @@ final class TrackedApp: @unchecked Sendable {
         if !windows.contains(where: { $0.id == id }) {
             windows.append((AXRef(el), id))
             if let observer, isLive.load(ordering: .sequentiallyConsistent) {
-                for n in Self.windowNotifications {
-                    AXObserverAddNotification(observer, el, n as CFString, refcon)
-                }
+                for n in Self.windowNotifications { subscribe(observer, el, n) }
             }
         }
         return id
+    }
+
+    /// Subscribes to one window notification. A busy app can refuse it (it'd then never report
+    /// that window's moves or its closing): tried once more shortly. Queue only.
+    private func subscribe(_ observer: AXObserver, _ el: AXUIElement, _ n: String) {
+        guard AXObserverAddNotification(observer, el, n as CFString, refcon) == .cannotComplete else { return }
+        let ref = AXRef(el)
+        nonisolated(unsafe) let observer = observer          // a CF object: used on this queue only
+        queue.asyncAfter(deadline: .now() + 0.25) { [self] in
+            guard isLive.load(ordering: .sequentiallyConsistent), windows.contains(where: { CFEqual($0.ref.element, ref.element) }) else { return }
+            AXObserverAddNotification(observer, ref.element, n as CFString, refcon)
+        }
+    }
+
+    /// The window is gone (the window server no longer lists it) though its destroyed
+    /// notification never came: stop tracking it and drop what's pending for it.
+    func forget(_ id: CGWindowID) {
+        queue.async { [self] in
+            windows.removeAll { $0.id == id }
+            pendingFrame.remove(id)
+            pendingTitle.remove(id)
+            createdPending.remove(id)
+            _ = announcements.destroyed(id)
+        }
     }
 
     /// Reports a window's current state to the engine (an add if it wasn't announced yet).
@@ -255,8 +288,11 @@ final class TrackedApp: @unchecked Sendable {
             }
 
         case kAXFocusedWindowChangedNotification:
+            // A palette or inspector (not a standard window) took focus: the app's focused window
+            // stays its main window, not nothing.
             let id = knownID(el) ?? adopt(el)
-            if let id { announceIfNeeded(el, id) }          // before .focused, so the engine knows it
+                ?? AX.element(element, kAXMainWindowAttribute).flatMap { knownID($0) ?? adopt($0) }
+            if let id, let win = windows.first(where: { $0.id == id })?.ref.element { announceIfNeeded(win, id) }   // before .focused, so the engine knows it
             report(.focused(pid, id))
 
         case kAXWindowMovedNotification, kAXWindowResizedNotification:

@@ -49,6 +49,8 @@ public struct AppConfiguration: Codable, Sendable, Equatable {
     public var screenshotThumbnail: Bool = true
     /// Region capture: letting go of the mouse copies at once, without the annotation toolbar.
     public var screenshotCopyOnSelect: Bool = false
+    /// A ☀ button in the Touch Bar's Control Strip opens brightness sliders (Macs with a Touch Bar).
+    public var touchBarBrightness: Bool = true
 
     public init() {}
 
@@ -104,6 +106,7 @@ public struct AppConfiguration: Codable, Sendable, Equatable {
         screenshotFormat = ScreenshotFileFormat(rawValue: (try? c.decodeIfPresent(String.self, forKey: .screenshotFormat)) ?? "") ?? .png
         screenshotThumbnail = try c.decodeIfPresent(Bool.self, forKey: .screenshotThumbnail) ?? true
         screenshotCopyOnSelect = try c.decodeIfPresent(Bool.self, forKey: .screenshotCopyOnSelect) ?? false
+        touchBarBrightness = try c.decodeIfPresent(Bool.self, forKey: .touchBarBrightness) ?? true
         appRules = try c.decodeIfPresent([AppRule].self, forKey: .appRules) ?? []
         appShortcuts = try c.decodeIfPresent([String: String].self, forKey: .appShortcuts) ?? [:]
         scratchpadApp = (try c.decodeIfPresent(String.self, forKey: .scratchpadApp) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -260,9 +263,6 @@ public struct AppConfiguration: Codable, Sendable, Equatable {
     }
 }
 
-/// What reading config.jsonc found, and what may be done about it. A file that exists but
-/// can't be read or parsed must never be replaced with defaults: it's the user's hand edit
-/// (one trailing comma used to cost them the whole file at the next launch).
 /// What happens when a window enters macOS full screen.
 public enum FullScreenMode: String, Codable, Sendable, CaseIterable {
     /// macOS full screen as usual: the window gets its own Space, outside Monarch's workspaces.
@@ -272,12 +272,12 @@ public enum FullScreenMode: String, Codable, Sendable, CaseIterable {
     case fill
 }
 
-/// Where a minimized window opens when it's picked in the overview's bottom panel.
 /// File type of saved screenshots.
 public enum ScreenshotFileFormat: String, Codable, Sendable, CaseIterable {
     case png, jpeg, heic
 }
 
+/// Where a minimized window opens when it's picked in the overview's bottom panel.
 public enum MinimizedOpen: String, Codable, Sendable, CaseIterable {
     /// On the workspace it was minimized from (that workspace is shown).
     case origin
@@ -286,6 +286,9 @@ public enum MinimizedOpen: String, Codable, Sendable, CaseIterable {
 }
 
 public enum ConfigFile {
+    /// What reading config.jsonc found, and what may be done about it. A file that exists but
+    /// can't be read or parsed must never be replaced with defaults: it's the user's hand edit
+    /// (one trailing comma used to cost them the whole file at the next launch).
     public enum Outcome {
         /// No file: first run. Defaults are used and written.
         case missing
@@ -374,14 +377,6 @@ public enum ConfigFile {
         }
     }
 
-    /// config.jsonc with only `changes` (top-level keys) set, everything else as it is on disk:
-    /// for the menu and ⌃⌥ M / ⌃⌥ H toggles. Writing Monarch's whole copy instead replaced edits
-    /// not yet reloaded, and a file Monarch couldn't read. Nil when the file isn't a JSON object
-    /// (unreadable or broken): then nothing may be written. No file: the default config.
-    public static func patch(_ data: Data?, exists: Bool, changes: [String: Bool]) -> Data? {
-        patch(data, exists: exists, values: changes)
-    }
-
     /// A whole configuration as written to the file: `bindings` holds only the keys that differ
     /// from the defaults (see `customBindings`).
     public static func fileData(_ c: AppConfiguration) -> Data? {
@@ -402,7 +397,11 @@ public enum ConfigFile {
         return o
     }
 
-    /// Same with any values (numbers, strings, nested tables such as `gaps`). A nested table is
+    /// config.jsonc with only `values` (top-level keys) set, everything else as it is on disk:
+    /// for Settings, the menu and the ⌃⌥ M / ⌃⌥ H toggles. Writing Monarch's whole copy instead
+    /// replaced edits not yet reloaded, and a file Monarch couldn't read. Nil when the file isn't
+    /// a JSON object (unreadable or broken): then nothing may be written. No file: the default
+    /// config. Values can be numbers, strings or nested tables such as `gaps`; a nested table is
     /// merged into the one on disk, so keys Monarch doesn't know inside it survive. Values the
     /// file can't hold make it return nil, and nothing is written.
     public static func patch(_ data: Data?, exists: Bool, values: [String: Any]) -> Data? {

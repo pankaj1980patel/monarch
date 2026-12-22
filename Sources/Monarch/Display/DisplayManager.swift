@@ -29,7 +29,7 @@ final class DisplayManager {
                     guard fresh.map(\.id) == self.displays.map(\.id) else { return }        // changed meanwhile: its own refresh
                     self.displays = zip(self.displays, fresh).map { old, new in
                         Display(id: old.id, name: new.name, isBuiltin: old.isBuiltin, frame: old.frame,
-                                visibleFrame: old.visibleFrame, uuid: old.uuid)
+                                visibleFrame: old.visibleFrame, uuid: old.hasStableUUID ? old.uuid : "")
                     }
                 }
             }

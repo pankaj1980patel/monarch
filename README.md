@@ -55,7 +55,7 @@ Then allow Monarch under Accessibility (step 3 below).
 
 **[Download the latest release](https://github.com/pankaj1980patel/monarch/releases/latest)** (current version: [Monarch 0.1.0](https://github.com/pankaj1980patel/monarch/releases/download/v0.1.0/Monarch-0.1.0.zip)).
 
-**Requirements:** macOS 15 Sequoia or later on an Apple silicon Mac. Version 0.1.0 is built for arm64 only (later releases will be universal); on an Intel Mac, [build from source](#build-from-source).
+**Requirements:** macOS 15 Sequoia or later on an Apple silicon Mac. The release zip is universal (Apple silicon and Intel).
 
 1. Unzip the download and move `Monarch.app` to `/Applications` or `~/Applications`.
 2. The app isn't notarized yet, so the first time you open it, right-click it and choose **Open**. You can also run:
@@ -201,9 +201,9 @@ Windows on no card are listed in a panel along the bottom: minimized windows (wi
 | ⌘⇧ 1 | Copy the text in a region (or a QR code's contents) |
 | menu: Screenshot | Capture a window, the screen, a scrolling capture, or pin a region |
 
-While selecting, a magnifier shows the pixels and color under the cursor. After selecting, drag the handles to resize, arrows nudge (⇧: 10 pt), and the toolbar under the selection has the annotation tools: arrow (A), rectangle (R), highlight (H), ellipse (O), line (L), pen (P), text (T), numbered steps (N), pixelate (X) and blur (B), with colors and sizes; ⌘Z undoes. ↩ or ⌘C copies, ⌘S saves to `screenshotFolder` (~/Pictures/Screenshots), ⌘P pins it above every window, ⌘T copies all its text, ⌘⇧T lights up its text right on the shot so you can drag over just the part you want and ⌘C it (Live Text style; ⌘C with nothing selected copies all of it), Esc cancels. A thumbnail appears in the corner: click it to open the shot, drag it into an app.
+While selecting, a magnifier shows the pixels and color under the cursor. After selecting, drag the handles to resize, arrows nudge (⇧: 10 pt), and the toolbar under the selection has the annotation tools: arrow (A), rectangle (R), highlight (H), ellipse (O), line (L), pen (P), text (T), numbered steps (N), pixelate (X) and blur (B), with colors and sizes; ⌘Z undoes. ↩ or ⌘C copies, ⌘S saves to `screenshotFolder` (~/Pictures/Screenshots), ⌘P pins it above every window, ⌘T copies all its text, ⌘⇧T lights up its text right on the shot so you can drag over just the part you want and ⌘C it (Live Text style; ⌘C with nothing selected copies all of it), Esc cancels. A thumbnail appears in the corner: click it to open the shot, drag it into an app. Settings in config.jsonc: `screenshotFolder`, `screenshotFormat` (`png`, `jpeg` or `heic`), `screenshotThumbnail` (the corner preview, on by default) and `screenshotCopyOnSelect` (copy the moment you let go, without the toolbar).
 
-Pinned shots float above every window: drag to move, scroll to zoom, ⌥-scroll for opacity, double-click or Esc to close, right-click for more. A scrolling capture follows the region while you scroll it (or press Auto-scroll), then ↩ makes one tall picture.
+Pinned shots float above every window: drag to move, scroll to zoom, ⌥-scroll for opacity, double-click or Esc to close, right-click for more. A scrolling capture follows the region while you scroll it (or press Auto-scroll), then Done or ⌘↩ makes one tall picture; Cancel or ⌘. drops it. Scroll too fast and the panel asks you to slow down or back up a little.
 
 It's built for speed: the overlay is ready before you press the key and appears at once, the frozen picture of the screen lands a moment later, and copying puts the image on the clipboard without encoding it until an app pastes. Nothing runs between captures. Needs Screen Recording permission (the Screenshot menu has "Allow Screen Recording…" until it's given).
 
@@ -216,6 +216,8 @@ The menu bar menu has a brightness slider for every connected display. Each disp
 - **software dimming:** every other monitor (DDC turned off in the monitor's menu, or an adapter, dock or HDMI port that doesn't pass DDC through). Monarch darkens the picture through the display's color table. It can only go darker than the monitor's own setting, so set the monitor's own brightness to the most you'll want. It never goes fully black: 0% keeps 15% of the picture. macOS puts the picture back when Monarch quits.
 
 **Auto Brightness (follow the Mac):** macOS adjusts the built-in screen to the room's light (System Settings → Displays → "Automatically adjust brightness"), and with this on every other display follows it. Drag a display's slider while it's on to set how much brighter or darker that display stays; the built-in screen's slider (and the brightness keys) moves them all. It needs the built-in screen with its lid open, or an Apple display. Levels and the auto setting are kept across restarts.
+
+**Touch Bar:** on a MacBook Pro with a Touch Bar, a ☀ button at its right end (the Control Strip, shown whatever app is in front) opens the same sliders and an Auto button; ✕ closes them. `touchBarBrightness: false` removes it. It uses private macOS calls; if a macOS update removes them, only the button goes away.
 
 Don't run MonitorControl (or another dimming app) at the same time: both would change the same screens. The menu warns when it's running.
 
@@ -339,7 +341,7 @@ With Homebrew the cask puts `monarch` on your PATH. With a manual install, link 
 sudo ln -s /Applications/Monarch.app/Contents/MacOS/Monarch /usr/local/bin/monarch
 ```
 
-(Use `/opt/homebrew/bin` on Apple silicon if `/usr/local/bin` doesn't exist.) The name must be `monarch` in lower case. The command talks to the app over a private socket in `~/Library/Application Support/Monarch/` (folder `700`, socket `600`; other users are refused) and never starts a second copy of Monarch.
+(Use `/opt/homebrew/bin` on Apple silicon if `/usr/local/bin` doesn't exist.) The name must be `monarch` in lower case. The command talks to the app over a private socket in `~/Library/Application Support/Monarch/` (folder `700`, socket `600`; other users are refused) and never starts a second copy of Monarch. It runs any action except the ⌘Tab switcher (it needs ⌘ held) and `screenshot.screen` (a program shouldn't get a picture of your screen through Monarch's Screen Recording permission without you choosing it; the other screenshot modes wait for you to select something).
 
 - **Raycast:** a Script Command with the body `/usr/local/bin/monarch workspace.3` (mode `silent`), or Quicklinks calling a shell script.
 - **Alfred:** a Run Script workflow action (`/bin/zsh`) with `/usr/local/bin/monarch scratchpad.toggle`.

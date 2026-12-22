@@ -42,6 +42,8 @@ final class ScrollBorder {
 final class ScrollHUD {
     private let panel: NSPanel
     private let label = NSTextField(labelWithString: "")
+    private let hint = NSTextField(wrappingLabelWithString: "")
+    private static let lostHint = "Scroll slower, or back up a little"
     private let autoButton: NSButton
     private let targets: [ButtonTarget]
 
@@ -67,8 +69,8 @@ final class ScrollHUD {
         autoButton = auto
         targets = [autoTarget, doneTarget, cancelTarget]
         done.keyEquivalent = ""
-        done.toolTip = "Return"
-        cancel.toolTip = "Esc"
+        done.toolTip = "⌘Return"
+        cancel.toolTip = "⌘."
 
         label.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         label.textColor = .labelColor
@@ -76,7 +78,18 @@ final class ScrollHUD {
         label.setContentHuggingPriority(.defaultLow, for: .horizontal)
         label.widthAnchor.constraint(equalToConstant: 76).isActive = true
 
-        let stack = NSStackView(views: [label, auto, done, cancel])
+        // The hint's room is kept even while it's empty, so the panel doesn't change size.
+        hint.font = .systemFont(ofSize: 10, weight: .medium)
+        hint.textColor = .systemOrange
+        hint.alignment = .center
+        hint.maximumNumberOfLines = 0
+        hint.lineBreakMode = .byWordWrapping
+        hint.preferredMaxLayoutWidth = 96
+        hint.stringValue = Self.lostHint
+        hint.widthAnchor.constraint(equalToConstant: 96).isActive = true
+        hint.heightAnchor.constraint(equalToConstant: ceil(hint.intrinsicContentSize.height)).isActive = true
+
+        let stack = NSStackView(views: [label, hint, auto, done, cancel])
         stack.orientation = .vertical
         stack.alignment = .centerX
         stack.spacing = 6
@@ -99,6 +112,7 @@ final class ScrollHUD {
             stack.topAnchor.constraint(equalTo: glass.topAnchor), stack.bottomAnchor.constraint(equalTo: glass.bottomAnchor),
         ])
         let size = stack.fittingSize
+        hint.stringValue = ""
 
         panel = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
@@ -124,6 +138,11 @@ final class ScrollHUD {
 
     func setRows(_ rows: Int) {
         label.stringValue = rows > 0 ? "\(rows.formatted()) px" : "Scroll…"
+    }
+
+    /// Frames can't be matched: the page moved too far between two of them.
+    func setLost(_ lost: Bool) {
+        hint.stringValue = lost ? Self.lostHint : ""
     }
 
     func setAutoScrolling(_ on: Bool) {

@@ -32,8 +32,9 @@ final class ScreenshotController {
     private var startedAt: UInt64 = 0
     private var frozenLanded = 0
     private var pending: (view: SelectionOverlayView, commit: OverlayCommit)?
+    /// Displays whose frozen capture failed while others worked.
+    private var failedDisplays = Set<ObjectIdentifier>()
     private var shotID = 0
-    private var shutter: NSSound?
 
     /// The clipboard's lazy picture, kept alive until the pasteboard moves on.
     private var provider: LazyImageProvider?
@@ -93,7 +94,6 @@ final class ScreenshotController {
             Log.notice(.app, "screenshot: Screen Recording not allowed")
             return
         }
-        releaseStaleClipboardProvider()
         service.refreshIfStale()
         if mode == .screen { captureScreen(startedAt: t0); return }
 
@@ -104,6 +104,7 @@ final class ScreenshotController {
         startedAt = t0
         frozenLanded = 0
         pending = nil
+        failedDisplays = []
         let gen = generation
 
         let mouse = NSEvent.mouseLocation
@@ -127,8 +128,13 @@ final class ScreenshotController {
                 guard self.open, self.generation == gen else { return }      // closed meanwhile: drop it
                 guard let image else {
                     Log.error(.displays, "screenshot: capture failed")
-                    self.notice("Couldn't capture the screen")
-                    self.close()
+                    self.failedDisplays.insert(ObjectIdentifier(view))
+                    // One dead display needn't spoil the others: close only when nothing works, or
+                    // when this one already has a selection or a commit waiting for its picture.
+                    if self.failedDisplays.count == self.displays.count || view.selection != nil || self.pending?.view === view {
+                        self.notice("Couldn't capture the screen")
+                        self.close()
+                    }
                     return
                 }
                 view.frozen = image
@@ -138,13 +144,17 @@ final class ScreenshotController {
                 }
                 if let p = self.pending, p.view === view {
                     self.pending = nil
+                    view.commitPending = false
                     self.handle(p.commit, from: view)
                 }
             }
         }
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        let frames = displays.map(\.frame)
         Task { @MainActor [weak self] in
-            let list = await Task.detached(priority: .userInitiated) { CaptureService.windowList(primaryHeight: primaryHeight) }.value
+            let list = await Task.detached(priority: .userInitiated) {
+                CaptureService.windowList(primaryHeight: primaryHeight, displayFrames: frames)
+            }.value
             guard let self, self.open, self.generation == gen else { return }
             for d in self.displays { d.view.windows = list }
         }
@@ -179,9 +189,11 @@ final class ScreenshotController {
         open = false
         generation += 1
         pending = nil
+        failedDisplays = []
+        text.cancelReading()                                // an in-place read nobody will see
         for d in displays {
             d.panel.orderOut(nil)
-            d.view.reset()                                  // frees the frozen image
+            d.view.reset()                                  // frees the frozen image, drops the selection
         }
     }
 
@@ -193,17 +205,16 @@ final class ScreenshotController {
         switch commit {
         case .window(let w):
             finishWindow(w, from: view, startedAt: started)
-        case .copyText(let string, let code):
+        case .copyRecognized(let string):
             close()
-            let pb = NSPasteboard.general
-            pb.clearContents()
-            pb.setString(string, forType: .string)
-            if code { notice("Copied QR code") }
-            else {
-                let lines = string.split(separator: "\n", omittingEmptySubsequences: false).count
-                notice(lines > 1 ? "Copied \(lines) lines of text" : "Copied \(string.count) characters")
-            }
+            copyString(string)
+            let lines = string.split(separator: "\n", omittingEmptySubsequences: false).count
+            notice(lines > 1 ? "Copied \(lines) lines of text" : "Copied \(string.count) characters")
             Log.info(.app, "Screenshot text: copied text picked in place")
+        case .copyCode(let payload):
+            close()
+            copyString(payload)
+            notice("Copied QR code")
         case .action(let action):
             switch action {
             case .cancel:
@@ -213,33 +224,41 @@ final class ScreenshotController {
                 let id = view.displayID, frame = view.screenFrame
                 close()
                 scroll.start(rect: rect, displayID: id) { [weak self] image, scale in
-                    // Hop to the main thread whatever thread the scroller calls from.
-                    let box = image.map(ImageBox.init)
-                    DispatchQueue.main.async {
-                        MainActor.assumeIsolated {
-                            guard let self, let image = box?.image else { return }
-                            self.putOnClipboard(image, scale: scale)
-                            self.afterShot(image, scale: scale, displayFrame: frame, savedURL: nil)
-                            if !self.settings.showThumbnail { self.notice("Copied to clipboard") }
-                        }
-                    }
+                    guard let self, let image else { return }
+                    self.deliver(image, scale: scale, displayFrame: frame, startedAt: DispatchTime.now().uptimeNanoseconds)
                 }
-            case .copy, .save, .pin, .recognizeText, .showTranscript:
-                guard view.frozen != nil else { pending = (view, commit); return }   // runs when the picture lands
+            case .selectText where view.isSelectingText:
+                view.endLiveText()                          // the button again: back to the picture
+            case .copy, .save, .pin, .copyAllText, .selectText:
+                guard view.frozen != nil else {
+                    if failedDisplays.contains(ObjectIdentifier(view)) {     // its picture never comes
+                        notice("Couldn't capture the screen")
+                        close()
+                    } else {
+                        pending = (view, commit)                             // runs when the picture lands
+                        view.commitPending = true
+                    }
+                    return
+                }
                 finishRegion(action, from: view, startedAt: started)
             }
         }
     }
 
+    private func copyString(_ s: String) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(s, forType: .string)
+    }
+
     private func finishRegion(_ action: ScreenshotAction, from view: SelectionOverlayView, startedAt started: UInt64) {
         guard let rect = view.selectionGlobal, let base = view.cropSelection() else { close(); return }
-        let scale = view.imageScale, frame = view.screenFrame
+        let scale = view.scale, frame = view.screenFrame
         switch action {
-        case .recognizeText:
+        case .copyAllText:
             close()
             text.recognizeAndCopy(base, notice: notice)
-        case .showTranscript:
-            if view.isReadingInPlace { view.endLiveText(); return }       // the button again: back to the picture
+        case .selectText:
             view.beginLiveText()
             let gen = generation
             text.readInPlace(base) { [weak self, weak view] result in
@@ -254,20 +273,19 @@ final class ScreenshotController {
             let image = view.render(base)
             close()
             save(image, scale: scale, displayFrame: frame)
-        default:
+        case .copy:
             let image = view.render(base)
             close()
-            putOnClipboard(image, scale: scale)
-            record("screenshot: confirm -> on clipboard", elapsedMs(since: started))
-            afterShot(image, scale: scale, displayFrame: frame, savedURL: nil)
-            if !settings.showThumbnail { notice("Copied to clipboard") }
+            deliver(image, scale: scale, displayFrame: frame, startedAt: started)
+        case .scrollCapture, .cancel:
+            break                                           // handled before a region is cropped
         }
     }
 
     /// Window mode: that window alone, shadow-free; the frozen display is the fallback.
     private func finishWindow(_ w: CaptureWindow, from view: SelectionOverlayView, startedAt started: UInt64) {
         let frozen = view.frozen
-        let frame = view.screenFrame, scale = view.imageScale
+        let frame = view.screenFrame, scale = view.scale
         close()
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -280,10 +298,7 @@ final class ScreenshotController {
                 }
             }
             guard let image else { self.notice("Couldn't capture that window"); return }
-            self.putOnClipboard(image, scale: scale)
-            self.record("screenshot: confirm -> on clipboard", self.elapsedMs(since: started))
-            self.afterShot(image, scale: scale, displayFrame: frame, savedURL: nil)
-            if !self.settings.showThumbnail { self.notice("Copied to clipboard") }
+            self.deliver(image, scale: scale, displayFrame: frame, startedAt: started)
         }
     }
 
@@ -301,14 +316,19 @@ final class ScreenshotController {
                 self.notice("Couldn't capture the screen")
                 return
             }
-            self.putOnClipboard(image, scale: scale)
-            self.record("screenshot: confirm -> on clipboard", self.elapsedMs(since: t0))
-            self.afterShot(image, scale: scale, displayFrame: frame, savedURL: nil)
-            if !self.settings.showThumbnail { self.notice("Copied to clipboard") }
+            self.deliver(image, scale: scale, displayFrame: frame, startedAt: t0)
         }
     }
 
     // MARK: Output
+
+    /// A finished shot that goes to the clipboard: copy, time it, thumbnail (or a plain notice).
+    private func deliver(_ image: CGImage, scale: CGFloat, displayFrame: CGRect, startedAt started: UInt64) {
+        putOnClipboard(image, scale: scale)
+        record("screenshot: confirm -> on clipboard", elapsedMs(since: started))
+        afterShot(image, scale: scale, displayFrame: displayFrame, savedURL: nil)
+        if !settings.showThumbnail { notice("Copied to clipboard") }
+    }
 
     private func putOnClipboard(_ image: CGImage, scale: CGFloat) {
         let pb = NSPasteboard.general
@@ -319,11 +339,6 @@ final class ScreenshotController {
         pb.writeObjects([item])
         self.provider = provider
         providerChangeCount = pb.changeCount
-    }
-
-    /// Lets go of the clipboard picture once something else was copied.
-    private func releaseStaleClipboardProvider() {
-        if provider != nil, NSPasteboard.general.changeCount != providerChangeCount { provider = nil }
     }
 
     private func save(_ image: CGImage, scale: CGFloat, displayFrame: CGRect) {
@@ -339,15 +354,16 @@ final class ScreenshotController {
                 self.afterShot(box.image, scale: scale, displayFrame: displayFrame, savedURL: url)
             } catch {
                 Log.error(.app, "screenshot: save failed: \(error.localizedDescription)")
-                self?.notice("Couldn't save the screenshot")
+                // Don't lose the shot: the clipboard gets it instead.
+                self?.putOnClipboard(box.image, scale: scale)
+                self?.notice("Couldn't save: copied to the clipboard instead")
             }
         }
     }
 
-    /// Sound and the corner thumbnail. The thumbnail keeps only a small copy of the picture; its
-    /// file (the saved one, or a temp one written in the background) serves click and drag.
+    /// The corner thumbnail. It keeps a small copy for the preview and the full picture for its
+    /// click and drag, which write a temp file only then (a saved shot already has its file).
     private func afterShot(_ image: CGImage, scale: CGFloat, displayFrame: CGRect, savedURL: URL?) {
-        if settings.sound { playShutter() }
         guard settings.showThumbnail else { return }
         shotID += 1
         let id = shotID
@@ -358,23 +374,8 @@ final class ScreenshotController {
                 ImageBox(image: ScreenshotOutput.downscaled(box.image, maxPixels: maxPixels))
             }.value
             guard let self, self.shotID == id else { return }
-            self.thumbnail.show(thumb: thumb.image, scale: scale, fileURL: savedURL, on: displayFrame)
-            guard savedURL == nil else { return }
-            let url = await Task.detached(priority: .utility) {
-                ScreenshotOutput.cleanTemp()
-                return try? ScreenshotOutput.write(box.image, scale: scale, folder: ScreenshotOutput.tempFolder, format: .png)
-            }.value
-            if let url, self.shotID == id { self.thumbnail.setFile(url) }
+            self.thumbnail.show(thumb: thumb.image, full: box.image, scale: scale, fileURL: savedURL, on: displayFrame)
         }
-    }
-
-    private func playShutter() {
-        if shutter == nil {
-            let path = "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Screen Capture.aif"
-            shutter = NSSound(contentsOfFile: path, byReference: true) ?? NSSound(named: "Grab")
-        }
-        shutter?.stop()
-        shutter?.play()
     }
 
     private func elapsedMs(since t: UInt64) -> Double {

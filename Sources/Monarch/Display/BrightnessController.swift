@@ -44,6 +44,9 @@ final class BrightnessController {
     /// macOS reports a Dock or menu bar change as a display change too, and a monitor that
     /// doesn't answer costs ~6 s of bus time to ask. A new id (another port) is asked again.
     private var ddcAnswers: [String: Bool] = [:]
+    /// When a monitor last didn't answer: one asleep or still waking when asked (at login, on a
+    /// dock) is asked again after a wake, at most once an hour.
+    private var ddcSilentSince: [String: Date] = [:]
     private static let defaultsKey = "brightness"
 
     init(displays: DisplayManager) {
@@ -54,7 +57,7 @@ final class BrightnessController {
             forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in
             // macOS puts the gamma tables back on wake: dim again once the screens are up.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { MainActor.assumeIsolated { self?.reapply(reason: "wake") } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { MainActor.assumeIsolated { self?.woke() } }
         }
         displaysChanged()
     }
@@ -112,6 +115,7 @@ final class BrightnessController {
         save()
         updateTimer()
         tick()
+        onChange?()
     }
 
     /// Display plugged in or out, resolution or arrangement changed.
@@ -142,13 +146,25 @@ final class BrightnessController {
         onChange?()
     }
 
-    /// Puts every display's own picture back (Monarch quitting).
+    /// Puts every display's own picture back (Monarch quitting), and saves a level changed in
+    /// the last second (the save is otherwise debounced).
     func stop() {
         timer?.invalidate()
+        if saveItem != nil { save() }
         for id in gamma.dimmed { gamma.restore(id) }
     }
 
     // MARK: Internals
+
+    private func woke() {
+        let retry = ddcSilentSince.filter { -$0.value.timeIntervalSinceNow > 3600 || $0.value.timeIntervalSince(launched) < 180 }.map(\.key)
+        if !retry.isEmpty {
+            for k in retry { ddcAnswers[k] = nil; ddcSilentSince[k] = nil }
+            displaysChanged()                   // asks those monitors again
+        }
+        reapply(reason: "wake")
+    }
+    private let launched = Date()
 
     /// Asks each external monitor over DDC whether it answers. Those that do switch to DDC (and
     /// to the monitor's own current level); the others stay on software dimming.
@@ -168,6 +184,7 @@ final class BrightnessController {
     private func finishProbe(_ key: String, result: (current: UInt16, max: UInt16)?) {
         asking.remove(key)
         ddcAnswers[key] = result != nil
+        if result == nil { ddcSilentSince[key] = Date() } else { ddcSilentSince[key] = nil }
         // Kept even if displays changed meanwhile: it's about this monitor on this port.
         guard let i = screens.firstIndex(where: { "\($0.uuid)/\($0.id)" == key && $0.probing }) else { return }
         let id = screens[i].id

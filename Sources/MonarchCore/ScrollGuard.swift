@@ -54,6 +54,9 @@ public struct ScrollGuard: Sendable, Equatable {
         blockMomentum = true
     }
 
+    /// A swipe is locked on some trackpad.
+    public var isLocked: Bool { lockedMask != 0 }
+
     /// Gestures stopped (or reset): suppress nothing.
     public mutating func clear() { self = ScrollGuard() }
 

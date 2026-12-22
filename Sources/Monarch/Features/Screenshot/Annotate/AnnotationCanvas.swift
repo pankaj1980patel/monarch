@@ -14,7 +14,9 @@ final class AnnotationTextView: NSTextView {
 
 /// The drawing surface laid exactly over the selection. Flipped, so it shares the model's
 /// top-left origin. Only the dirty rects are redrawn while the mouse moves; blur and pixelate
-/// pieces are cut from the frozen picture once and reused until the region changes.
+/// pieces are cut from the frozen picture once and reused until the region changes. While one
+/// is being drawn or moved (or the picture is out of date after a resize) a hatch stands in for
+/// it, and the real piece is cut when the mouse is released.
 @MainActor
 final class AnnotationCanvas: NSView, NSTextViewDelegate {
     private(set) var doc = AnnotationDocument()
@@ -27,18 +29,45 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
             window?.invalidateCursorRects(for: self)
         }
     }
-    var backdrop: CGImage? { didSet { effects.removeAll(); needsDisplay = true } }
+    /// The frozen pixels under the selection, `scale` per point. A new one replaces the pieces.
+    var backdrop: CGImage? {
+        didSet {
+            source = backdrop.map { EffectSource($0, scale: scale) }
+            backdropStale = false
+            effects.removeAll()
+            needsDisplay = true
+        }
+    }
     /// Something changed that the toolbar shows (undo availability, has-annotations).
     var onChange: (() -> Void)?
 
+    private let scale: CGFloat
+    private var source: EffectSource?
+    /// The selection changed size since `backdrop` was cut: its pixels no longer line up.
+    private var backdropStale = false
     private var draft: Annotation?
     private(set) var selectedID: Int?
     private var dragLast: CGPoint?
     private var dragRecorded = false
+    /// The effect annotation being dragged: it shows the hatch until the mouse is released.
+    private var movingID: Int?
     private var editor: AnnotationTextView?
     private var editingBase: Annotation?
     private weak var responderBeforeEdit: NSResponder?
-    private var effects: [Int: EffectPatch] = [:]       // id → piece; id 0 is the draft
+    private var effects: [Int: CachedPatch] = [:]       // annotation id → piece
+
+    private struct CachedPatch {
+        var rect: CGRect
+        var kind: AnnotationKind
+        var patch: EffectPatch
+    }
+
+    init(frame: CGRect, scale: CGFloat) {
+        self.scale = scale
+        super.init(frame: frame)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
 
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
@@ -52,7 +81,9 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
     override func setFrameSize(_ newSize: NSSize) {
         let changed = newSize != frame.size
         super.setFrameSize(newSize)
-        if changed { effects.removeAll(); needsDisplay = true }
+        // The picture is replaced by the overlay once the resize ends; until then keep the
+        // pieces but don't cut new ones from pixels that no longer match.
+        if changed { if backdrop != nil { backdropStale = true }; needsDisplay = true }
     }
 
     // MARK: Hit testing
@@ -78,28 +109,30 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.clip(to: dirtyRect)
         for a in doc.items where a.redrawBounds.intersects(dirtyRect) && a.id != editingBase?.id {
-            AnnotationPainter.draw(a, in: ctx, effect: patch(for: a, key: a.id), hatchWhenMissing: true)
+            AnnotationPainter.draw(a, in: ctx, effect: patch(for: a), hatchWhenMissing: true)
         }
         if let d = draft, d.redrawBounds.intersects(dirtyRect) {
-            AnnotationPainter.draw(d, in: ctx, effect: patch(for: d, key: 0), hatchWhenMissing: true)
+            AnnotationPainter.draw(d, in: ctx, effect: nil, hatchWhenMissing: true)
         }
         if let id = selectedID, let a = doc.item(id), a.id != editingBase?.id { AnnotationPainter.drawSelection(of: a, in: ctx) }
     }
 
-    private func patch(for a: Annotation, key: Int) -> EffectPatch? {
-        guard a.kind.isEffect, let backdrop, bounds.width > 0 else { return nil }
-        if let cached = effects[key], cached.rect.intersects(a.rect), cachedKey[key] == EffectKey(a) { return cached }
-        let scale = CGFloat(backdrop.width) / bounds.width
-        guard let p = AnnotationEffects.patch(a.kind, rect: a.rect, source: backdrop, scale: scale) else { return nil }
-        effects[key] = p; cachedKey[key] = EffectKey(a)
+    /// The blurred / pixelated piece for `a`, cut on first use. Nil (the hatch) while it is
+    /// being moved or the picture is stale.
+    private func patch(for a: Annotation) -> EffectPatch? {
+        guard a.kind.isEffect, let source, !backdropStale, movingID != a.id else { return nil }
+        if let c = effects[a.id], c.rect == a.rect, c.kind == a.kind { return c.patch }
+        guard let p = AnnotationEffects.patch(a.kind, rect: a.rect, source: source) else { effects[a.id] = nil; return nil }
+        effects[a.id] = CachedPatch(rect: a.rect, kind: a.kind, patch: p)
         return p
     }
 
-    private struct EffectKey: Equatable {
-        var kind: AnnotationKind, rect: CGRect
-        init(_ a: Annotation) { kind = a.kind; rect = a.rect }
+    /// Drops pieces of annotations that are gone (deleted, or undone).
+    private func pruneEffects() {
+        guard !effects.isEmpty else { return }
+        let live = Set(doc.items.map(\.id))
+        effects = effects.filter { live.contains($0.key) }
     }
-    private var cachedKey: [Int: EffectKey] = [:]
 
     private func invalidate(_ rects: CGRect...) {
         for r in rects where !r.isNull && !r.isEmpty { setNeedsDisplay(r) }
@@ -143,18 +176,22 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
     override func mouseDragged(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         if let last = dragLast, let id = selectedID, let before = doc.item(id) {
-            if !dragRecorded { doc.checkpoint(); dragRecorded = true }
+            if !dragRecorded { doc.checkpoint(); dragRecorded = true; if before.kind.isEffect { movingID = id } }
             doc.translate(id, by: CGSize(width: p.x - last.x, height: p.y - last.y), record: false)
             dragLast = p
             if let after = doc.item(id) { invalidate(before.redrawBounds, after.redrawBounds) }
             return
         }
         guard var d = draft else { return }
-        let old = d.redrawBounds
         if d.kind == .pen {
             guard Freehand.accepts(p, after: d.points.last) else { return }
             d.points.append(p)
-        } else if let start = d.points.first {
+            draft = d
+            invalidate(d.tailRedrawBounds(4))                       // only the newest segment changes
+            return
+        }
+        let old = d.redrawBounds
+        if let start = d.points.first {
             d.points = [start, event.modifierFlags.contains(.shift) ? AnnotationMath.constrain(d.kind, start: start, end: p) : p]
         }
         draft = d
@@ -162,10 +199,15 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
     }
 
     override func mouseUp(with event: NSEvent) {
-        if dragLast != nil { dragLast = nil; onChange?(); return }
+        if dragLast != nil {
+            dragLast = nil
+            if let id = movingID, let a = doc.item(id) { invalidate(a.redrawBounds) }   // cut the real piece now
+            movingID = nil
+            onChange?()
+            return
+        }
         guard var d = draft else { return }
         draft = nil
-        effects[0] = nil; cachedKey[0] = nil
         let box = d.bounds
         if d.kind == .pen {
             d.points = Freehand.simplify(d.points, tolerance: 0.6)
@@ -191,6 +233,7 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
         guard let id = selectedID, doc.item(id) != nil else { return false }
         doc.remove(id)
         selectedID = nil
+        pruneEffects()
         needsDisplay = true                                       // later steps renumber
         onChange?()
         return true
@@ -201,6 +244,7 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
     private func step(_ f: (inout AnnotationDocument) -> Bool) {
         if f(&doc) {
             if let id = selectedID, doc.item(id) == nil { selectedID = nil }
+            pruneEffects()
             needsDisplay = true
             onChange?()
         }
@@ -298,13 +342,15 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
         ctx.translateBy(x: 0, y: CGFloat(h)); ctx.scaleBy(x: scale, y: -scale)       // points, top-left origin
         ctx.interpolationQuality = .high
         ctx.setShouldAntialias(true); ctx.setAllowsFontSmoothing(true)
+        // One CoreImage view of `base` for every blur; each cuts only its own region from it.
+        let effectSource = doc.items.contains { $0.kind.isEffect } ? EffectSource(base, scale: scale) : nil
         for a in doc.items {
-            let piece = a.kind.isEffect ? AnnotationEffects.patch(a.kind, rect: a.rect, source: base, scale: scale) : nil
+            let piece = effectSource.flatMap { a.kind.isEffect ? AnnotationEffects.patch(a.kind, rect: a.rect, source: $0) : nil }
             AnnotationPainter.draw(a, in: ctx, effect: piece, hatchWhenMissing: false)
         }
         return ctx.makeImage() ?? base
     }
 
     /// Lets go of the undo history and cut pieces (the picture itself stays).
-    func trim() { doc.forgetHistory(); effects.removeAll(); cachedKey.removeAll() }
+    func trim() { doc.forgetHistory(); effects.removeAll() }
 }

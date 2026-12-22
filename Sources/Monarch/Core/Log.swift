@@ -75,7 +75,8 @@ enum Log {
             append(text)
             return
         }
-        h.write(Data(text.utf8))
+        // The throwing write: the old one raises an uncatchable exception on a full disk.
+        do { try h.write(contentsOf: Data(text.utf8)) } catch { try? h.close(); handle = nil }
     }
 
     /// Waits until queued lines are written (quitting).

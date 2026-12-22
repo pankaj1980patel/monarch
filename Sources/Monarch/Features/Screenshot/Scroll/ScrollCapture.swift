@@ -16,7 +16,7 @@ final class ScrollCapture: ScrollCapturing {
 
     var isRunning: Bool { session != nil }
 
-    func start(rect: CGRect, displayID: CGDirectDisplayID, done: @escaping (CGImage?, CGFloat) -> Void) {
+    func start(rect: CGRect, displayID: CGDirectDisplayID, done: @escaping @MainActor (CGImage?, CGFloat) -> Void) {
         let screen = NSScreen.screens.first {
             ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
         }
@@ -48,12 +48,13 @@ private final class ScrollSession {
     private let screen: NSScreen
     private let scale: CGFloat
     private let notice: (String) -> Void
-    private var finished: ((CGImage?) -> Void)?
+    private var finished: (@MainActor (CGImage?) -> Void)?
 
     private let border: ScrollBorder
     private var hud: ScrollHUD?
     private var stream: ScrollStream?
-    private var monitors: [Any] = []
+    private var keyMonitors: [Any] = []
+    private var mouseMonitor: Any?              // only while Auto-scroll runs
     private var ending = false
     private var rows = 0
     private let pixelHeight: Int
@@ -68,7 +69,7 @@ private final class ScrollSession {
     private let speed: Double
 
     init(region: CGRect, screen: NSScreen, displayID: CGDirectDisplayID, scale: CGFloat, notice: @escaping (String) -> Void,
-         finished: @escaping (CGImage?) -> Void) {
+         finished: @escaping @MainActor (CGImage?) -> Void) {
         self.region = region
         self.screen = screen
         self.scale = scale
@@ -81,7 +82,7 @@ private final class ScrollSession {
         let setup = ScrollStream.Setup(displayID: displayID, sourceRect: ScrollGeometry.sourceRect(region, displayFrame: screen.frame),
                                        pixelWidth: px.width, pixelHeight: px.height)
         stream = ScrollStream(setup: setup,
-                              progress: { [weak self] rows, capped in Task { @MainActor in self?.grew(rows, capped: capped) } },
+                              progress: { [weak self] rows, capped, lost in Task { @MainActor in self?.grew(rows, capped: capped, lost: lost) } },
                               failed: { [weak self] message in Task { @MainActor in self?.failed(message) } })
     }
 
@@ -103,43 +104,48 @@ private final class ScrollSession {
 
     /// Done (commit) or Cancel. Everything is taken down at once; the picture is built once,
     /// after the stream has stopped and its last frame is stitched.
-    func finish(commit: Bool) {
+    /// `quiet`: the caller already told the user why, so no "nothing scrolled" on top of it.
+    func finish(commit: Bool, quiet: Bool = false) {
         guard !ending else { return }
         ending = true
         stopAuto()
-        for m in monitors { NSEvent.removeMonitor(m) }
-        monitors = []
+        for m in keyMonitors { NSEvent.removeMonitor(m) }
+        keyMonitors = []
         border.close()
         hud?.close()
         hud = nil
-        let rows = self.rows
-        let flat = rows <= pixelHeight
-        stream?.finish(build: commit) { [weak self] image in
-            Task { @MainActor in
-                guard let self else { return }
-                self.stream = nil
-                if commit, flat, image != nil { self.notice("Nothing scrolled: captured as is") }
-                Log.info(.displays, "scroll capture: ended, \(commit ? "\(rows) px" : "cancelled")")
-                let done = self.finished
-                self.finished = nil
-                done?(image)
-            }
+        guard let stream else { complete(nil, commit: commit, quiet: quiet); return }
+        // The stream hands the picture over exactly once, even if it never confirms it stopped.
+        stream.finish(build: commit) { [weak self] image in
+            Task { @MainActor in self?.complete(image, commit: commit, quiet: quiet) }
         }
+    }
+
+    private func complete(_ image: CGImage?, commit: Bool, quiet: Bool) {
+        guard let done = finished else { return }
+        finished = nil
+        stream = nil
+        // Whether anything scrolled is read off the picture itself, not off progress reports
+        // that may still be on their way.
+        if commit, !quiet, let image, image.height <= pixelHeight { notice("Nothing scrolled: captured as is") }
+        Log.info(.displays, "scroll capture: ended, \(commit ? "\(image?.height ?? 0) px" : "cancelled")")
+        done(image)
     }
 
     private func failed(_ message: String) {
         guard !ending else { return }
         notice(message)
-        finish(commit: rows > pixelHeight)
+        finish(commit: true, quiet: true)           // keeps what was captured; nil when nothing was
     }
 
     // MARK: Progress
 
-    private func grew(_ newRows: Int, capped: Bool) {
+    private func grew(_ newRows: Int, capped: Bool, lost: Bool) {
         guard !ending else { return }
         if newRows > rows { lastGrowth = Date() }
         rows = newRows
         hud?.setRows(newRows)
+        hud?.setLost(lost)
         if capped {
             stopAuto()
             notice("Reached the maximum height")
@@ -148,11 +154,15 @@ private final class ScrollSession {
 
     // MARK: Keys and mouse
 
+    /// ⌘Return finishes, ⌘. cancels (the Mac way to say "stop"). Plain Return and Esc are not
+    /// used: the global monitor hears every app, so they'd end the capture while the user types
+    /// elsewhere, and the HUD never becomes key to receive them itself.
     private func installMonitors() {
         func act(_ e: NSEvent) -> Bool {
+            guard e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command else { return false }
             switch e.keyCode {
             case 36, 76: finish(commit: true); return true      // Return, keypad Enter
-            case 53: finish(commit: false); return true         // Esc
+            case 47: finish(commit: false); return true         // period
             default: return false
             }
         }
@@ -160,14 +170,10 @@ private final class ScrollSession {
         // swallow them. Monarch in front: the local one does.
         if let m = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: { [weak self] e in
             MainActor.assumeIsolated { _ = self.map { _ in act(e) } }
-        }) { monitors.append(m) }
+        }) { keyMonitors.append(m) }
         if let m = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] e in
             MainActor.assumeIsolated { self != nil && act(e) } ? nil : e
-        }) { monitors.append(m) }
-        // Moving the mouse ends Auto-scroll: the user wants control back.
-        if let m = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] _ in
-            MainActor.assumeIsolated { self?.mouseMoved() }
-        }) { monitors.append(m) }
+        }) { keyMonitors.append(m) }
     }
 
     private func mouseMoved() {
@@ -196,6 +202,10 @@ private final class ScrollSession {
         }
         RunLoop.main.add(t, forMode: .common)
         timer = t
+        // Moving the mouse ends Auto-scroll: the user wants control back. Watched only now.
+        mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] _ in
+            MainActor.assumeIsolated { self?.mouseMoved() }
+        })
         hud?.setAutoScrolling(true)
     }
 
@@ -203,6 +213,7 @@ private final class ScrollSession {
         guard let t = timer else { return }
         t.invalidate()
         timer = nil
+        if let m = mouseMonitor { NSEvent.removeMonitor(m); mouseMonitor = nil }
         hud?.setAutoScrolling(false)
     }
 

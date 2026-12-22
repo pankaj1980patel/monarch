@@ -48,7 +48,7 @@ final class AutoFocusManager {
             history.forget(window: id)
             if focusedUnknown == id { focusedUnknown = nil }
         }
-        tracker.onCross = { id, p in MainActor.assumeIsolated { self.crossed(to: id, at: p) } }
+        tracker.onCross = { id in MainActor.assumeIsolated { self.crossed(to: id) } }
         tracker.onHover = { MainActor.assumeIsolated { self.hovered() } }
         tracker.onFailure = { MainActor.assumeIsolated { self.tapFailed = true } }
     }
@@ -138,7 +138,7 @@ final class AutoFocusManager {
 
     // MARK: Cross-screen
 
-    private func crossed(to displayID: UInt32, at point: CGPoint) {
+    private func crossed(to displayID: UInt32) {
         guard active, crossScreen, suspended?() != true,
               let display = displays.displays.first(where: { $0.id == displayID }) else { return }
         let start = PerformanceMonitor.now()

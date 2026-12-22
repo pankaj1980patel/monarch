@@ -41,7 +41,11 @@ final class DragSnapController {
     }
 
     /// On, but macOS refused the mouse listener (Input Monitoring not allowed): shown in the menu.
-    var tapFailed: Bool { tracker.retryIfAllowed(); return tracker.tapFailed }
+    /// No side effects: call `refreshPermission()` first where the answer must be current.
+    var tapFailed: Bool { tracker.tapFailed }
+
+    /// Tries the listener again if it was refused and Input Monitoring is allowed since.
+    func refreshPermission() { tracker.retryIfAllowed() }
 
     func displaysChanged() {
         tracker.update(displays: displays.displays.map { ($0.id, $0.frame) })
@@ -104,9 +108,18 @@ final class DragTracker: @unchecked Sendable {
     /// Called when the button is released after a drag, with the zone it ended in.
     var onRelease: (@Sendable (DragSnap.Zone?, Target?) -> Void)?
 
-    private var tap: CFMachPort?
-    private var thread: Thread?
-    private let ready = DispatchSemaphore(value: 0)
+    private lazy var tap = EventTapThread(
+        name: "monarch.drag", events: [.leftMouseDown, .leftMouseDragged, .leftMouseUp],
+        keepEnabled: { [unowned self] in state.withLock { $0.enabled } },
+        handler: { [unowned self] type, event in
+            switch type {
+            case .leftMouseDown: down(event.location)
+            case .leftMouseDragged: dragged(event.location)
+            case .leftMouseUp: up()
+            default: break
+            }
+            return event
+        })
     /// Mouse-down lookups run here, not on the tap thread.
     private let resolveQueue = DispatchQueue(label: "monarch.drag.resolve", qos: .userInitiated)
 
@@ -126,48 +139,11 @@ final class DragTracker: @unchecked Sendable {
         state.withLock { s in s.enabled = enabled; s.pressed = false; s.zone = nil; s.target = nil }
         // After a refusal, try again only once Input Monitoring is allowed: not a new thread at
         // every Settings change.
-        if enabled && tap == nil && (!tapFailed || CGPreflightListenEventAccess()) {
-            startThread()
-            tapFailed = tap == nil
+        if enabled && !tap.isRunning && (!tapFailed || CGPreflightListenEventAccess()) {
+            tapFailed = !tap.start()
             if tapFailed { Log.error(.app, "drag to snap: macOS refused the mouse listener (allow Monarch in Input Monitoring)") }
         }
-        if let tap { CGEvent.tapEnable(tap: tap, enable: enabled) }
-    }
-
-    private func startThread() {
-        let t = Thread { [self] in
-            let mask = CGEventMask(1 << CGEventType.leftMouseDown.rawValue | 1 << CGEventType.leftMouseDragged.rawValue
-                                   | 1 << CGEventType.leftMouseUp.rawValue)
-            let created = CGEvent.tapCreate(
-                tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly, eventsOfInterest: mask,
-                callback: { _, type, event, refcon in
-                    guard let refcon else { return Unmanaged.passUnretained(event) }
-                    let me = Unmanaged<DragTracker>.fromOpaque(refcon).takeUnretainedValue()
-                    switch type {
-                    case .tapDisabledByTimeout, .tapDisabledByUserInput: me.reenable()
-                    case .leftMouseDown: me.down(event.location)
-                    case .leftMouseDragged: me.dragged(event.location)
-                    case .leftMouseUp: me.up()
-                    default: break
-                    }
-                    return Unmanaged.passUnretained(event)
-                },
-                userInfo: Unmanaged.passUnretained(self).toOpaque())
-            tap = created
-            ready.signal()
-            guard let created else { return }
-            CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, created, 0), .commonModes)
-            CFRunLoopRun()
-        }
-        t.name = "monarch.drag"
-        t.qualityOfService = .userInteractive
-        thread = t
-        t.start()
-        ready.wait()
-    }
-
-    private func reenable() {
-        if state.withLock({ $0.enabled }), let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+        tap.setEnabled(enabled)
     }
 
     /// A press only records where it was: a click costs no window-server lookups. The window

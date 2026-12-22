@@ -3,9 +3,6 @@ import ImageIO
 import MonarchCore
 import UniformTypeIdentifiers
 
-/// A CGImage that may cross to a background queue. CGImages are immutable, so this is safe.
-struct ImageBox: @unchecked Sendable { let image: CGImage }
-
 /// Pixels in, files and clipboard out. Everything here is cheap to call or runs off the main thread.
 enum ScreenshotOutput {
 
@@ -57,7 +54,7 @@ enum ScreenshotOutput {
         return p as CFDictionary
     }
 
-    static func type(for format: ScreenshotFormat) -> UTType {
+    static func type(for format: ScreenshotFileFormat) -> UTType {
         switch format {
         case .png: .png
         case .jpeg: .jpeg
@@ -68,7 +65,7 @@ enum ScreenshotOutput {
     }
 
     /// Writes `image` into `folder` (created if missing) under a fresh "Screenshot ... .png" name.
-    static func write(_ image: CGImage, scale: CGFloat, folder: URL, format: ScreenshotFormat) throws -> URL {
+    static func write(_ image: CGImage, scale: CGFloat, folder: URL, format: ScreenshotFileFormat) throws -> URL {
         let type = type(for: format)
         let fm = FileManager.default
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -76,9 +73,30 @@ enum ScreenshotOutput {
             CaptureGeometry.screenshotFileName(date: Date(), ext: type.preferredFilenameExtension ?? "png"),
             exists: { fm.fileExists(atPath: folder.appendingPathComponent($0).path) })
         let url = folder.appendingPathComponent(name)
-        guard let data = encode(image, type: type, scale: scale) else { throw CocoaError(.fileWriteUnknown) }
+        // JPEG has no alpha: transparent pixels would turn black.
+        let source = type == .jpeg && hasAlpha(image) ? flattenedOnWhite(image) : image
+        guard let data = encode(source, type: type, scale: scale) else { throw CocoaError(.fileWriteUnknown) }
         try data.write(to: url, options: .atomic)
         return url
+    }
+
+    private static func hasAlpha(_ image: CGImage) -> Bool {
+        switch image.alphaInfo {
+        case .none, .noneSkipFirst, .noneSkipLast: false
+        default: true
+        }
+    }
+
+    private static func flattenedOnWhite(_ image: CGImage) -> CGImage {
+        let w = image.width, h = image.height
+        let space = image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return image }
+        ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return ctx.makeImage() ?? image
     }
 
     /// Where unsaved shots go when the thumbnail needs a file to open or drag.
@@ -86,7 +104,7 @@ enum ScreenshotOutput {
         FileManager.default.temporaryDirectory.appendingPathComponent("Monarch Screenshots", isDirectory: true)
     }
 
-    /// Removes temp shots older than an hour (called once at startup, never on a timer).
+    /// Removes temp shots older than an hour (called once at startup, never on a timer or per shot).
     static func cleanTemp() {
         let fm = FileManager.default
         guard let files = try? fm.contentsOfDirectory(at: tempFolder, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }

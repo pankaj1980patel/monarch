@@ -36,25 +36,43 @@ enum ScreenshotAction: Sendable {
     case copy               // ⌘C / ↩
     case save               // ⌘S
     case pin                // ⌘P
-    case recognizeText      // ⌘T: all the text to the clipboard
-    case showTranscript     // ⌘⇧T: select the text on the shot itself (Live Text style)
+    case copyAllText      // ⌘T: all the text to the clipboard
+    case selectText     // ⌘⇧T: select the text on the shot itself (Live Text style)
     case scrollCapture      // start a scrolling capture of this selection
     case cancel             // Esc
 }
 
-enum ScreenshotFormat: String, Sendable { case png, jpeg, heic }
+extension CaptureMode {
+    /// The mode a screenshot shortcut starts (nil for any other action).
+    init?(action: Action) {
+        switch action {
+        case .screenshotRegion: self = .region
+        case .screenshotWindow: self = .window
+        case .screenshotScreen: self = .screen
+        case .screenshotText: self = .text
+        case .screenshotScroll: self = .scroll
+        case .screenshotPin: self = .pin
+        default: return nil
+        }
+    }
+}
+
+/// A CGImage that may cross to a background queue. CGImages are immutable, so this is safe.
+struct ImageBox: @unchecked Sendable {
+    let image: CGImage
+    init(image: CGImage) { self.image = image }
+    init(_ image: CGImage) { self.image = image }
+}
 
 /// From config.jsonc (see ConfigTemplate), handed in by AppDelegate.
 struct ScreenshotSettings: Sendable, Equatable {
     /// Where ⌘S saves. Created if missing.
     var folder: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures/Screenshots", isDirectory: true)
-    var format: ScreenshotFormat = .png
+    var format: ScreenshotFileFormat = .png
     /// After a capture, a small preview in the corner (click: open, drag: drop it into an app).
     var showThumbnail = true
     /// Region mode: mouse-up copies at once instead of showing the annotation toolbar.
     var copyOnSelect = false
-    /// Play the shutter sound.
-    var sound = false
 }
 
 /// One annotation session: lives while a selection is on screen.
@@ -69,6 +87,8 @@ protocol AnnotationSession: AnyObject {
     var toolbar: NSView { get }
     /// True once anything is drawn (↩ then needs `render`; Esc still cancels at once).
     var hasAnnotations: Bool { get }
+    /// True while a text box is being typed in: the overlay then leaves every key to it.
+    var isEditing: Bool { get }
     /// A toolbar button or one of the session's keys picked an action.
     var onAction: ((ScreenshotAction) -> Void)? { get set }
     /// The selection was moved or resized: `size` is its new size in points. Annotations keep
@@ -107,6 +127,8 @@ protocol TextRecognizing {
     /// Recognizes the text in `image` with where each word sits, for selecting it on the shot
     /// itself. `done` runs on the main actor, and not at all if a newer request replaced this one.
     func readInPlace(_ image: CGImage, done: @escaping @MainActor (ShotText) -> Void)
+    /// Stops a reading still under way (its `done` never runs).
+    func cancelReading()
 }
 
 /// What `readInPlace` found.
@@ -118,13 +140,12 @@ enum ShotText {
     case empty
     case failed
 
-    var isFailure: Bool { if case .failed = self { true } else { false } }
 }
 
 @MainActor
 protocol ScrollCapturing {
     /// Captures `rect` (global points) on `displayID` while it scrolls, until the user ends it.
     /// `done` gets the stitched picture (nil if cancelled), and its scale.
-    func start(rect: CGRect, displayID: CGDirectDisplayID, done: @escaping (CGImage?, CGFloat) -> Void)
+    func start(rect: CGRect, displayID: CGDirectDisplayID, done: @escaping @MainActor (CGImage?, CGFloat) -> Void)
     var isRunning: Bool { get }
 }

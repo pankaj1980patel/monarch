@@ -66,7 +66,7 @@ enum WindowList {
             let d = dict(list, i)
             guard int(d, kCGWindowLayer) == 0, let b = value(d, kCGWindowBounds),
                   CFGetTypeID(b) == CFDictionaryGetTypeID(),
-                  let r = CGRect(dictionaryRepresentation: unsafeBitCast(b, to: CFDictionary.self)), r.contains(p),
+                  let r = CGRect(dictionaryRepresentation: unsafeDowncast(b, to: CFDictionary.self)), r.contains(p),
                   let id = int(d, kCGWindowNumber) else { continue }
             return UInt32(truncatingIfNeeded: id)
         }
@@ -94,6 +94,6 @@ enum WindowList {
     private static func int(_ d: CFDictionary, _ key: CFString) -> Int? {
         guard let v = value(d, key), CFGetTypeID(v) == CFNumberGetTypeID() else { return nil }
         var x = 0
-        return CFNumberGetValue(unsafeBitCast(v, to: CFNumber.self), .longType, &x) ? x : nil
+        return CFNumberGetValue(unsafeDowncast(v, to: CFNumber.self), .longType, &x) ? x : nil
     }
 }

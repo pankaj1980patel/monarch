@@ -3,10 +3,7 @@ import MonarchCore
 
 /// Reads and writes ~/Library/Application Support/Monarch/config.jsonc.
 enum ConfigurationStore {
-    static var folder: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Monarch", isDirectory: true)
-    }
+    static var folder: URL { AppPaths.supportFolder }
     static var url: URL { folder.appendingPathComponent("config.jsonc") }
 
     static func read() -> ConfigFile.Outcome {
@@ -43,15 +40,21 @@ enum ConfigurationStore {
     }
 
     /// Writes the file. A symlinked config.jsonc (dotfiles) is written where it points, so the
-    /// link stays; the previous contents are kept as config.jsonc.bak next to it.
+    /// link stays. The previous contents are kept as config.jsonc.bak when they are a hand edit,
+    /// i.e. not what Monarch itself last wrote: a few quick Settings changes then don't replace
+    /// the hand-edited original with Monarch's own copy.
+    nonisolated(unsafe) private static var lastWritten: Data?      // main thread only
+
     @discardableResult
     private static func write(_ data: Data) -> Bool {
         let target = url.resolvingSymlinksInPath()
         try? FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         if let old = try? Data(contentsOf: target) {
             guard old != data else { return true }
-            try? old.write(to: target.appendingPathExtension("bak"), options: .atomic)
+            if old != lastWritten { try? old.write(to: target.appendingPathExtension("bak"), options: .atomic) }
         }
-        return (try? data.write(to: target, options: .atomic)) != nil
+        let ok = (try? data.write(to: target, options: .atomic)) != nil
+        if ok { lastWritten = data }
+        return ok
     }
 }

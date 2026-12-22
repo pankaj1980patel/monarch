@@ -28,14 +28,7 @@ enum AX {
         return (v as! AXUIElement)
     }
 
-    static func elements(_ el: AXUIElement, _ attr: String) -> [AXUIElement] {
-        var v: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(el, attr as CFString, &v) == .success,
-              let arr = v as? [AXUIElement] else { return [] }
-        return arr
-    }
-
-    /// Like `elements`, but nil when the app didn't answer (timeout, not ready), so "no
+    /// The elements of an attribute, but nil when the app didn't answer (timeout, not ready), so "no
     /// windows" can be told apart from "couldn't read the windows".
     static func elementsIfReadable(_ el: AXUIElement, _ attr: String) -> [AXUIElement]? {
         var v: CFTypeRef?
@@ -111,14 +104,6 @@ enum AX {
               let v, CFGetTypeID(v) == AXValueGetTypeID() else { return nil }
         var p = CGPoint.zero
         return AXValueGetValue((v as! AXValue), .cgPoint, &p) ? p : nil
-    }
-
-    static func size(_ el: AXUIElement) -> CGSize? {
-        var v: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(el, kAXSizeAttribute as CFString, &v) == .success,
-              let v, CFGetTypeID(v) == AXValueGetTypeID() else { return nil }
-        var s = CGSize.zero
-        return AXValueGetValue((v as! AXValue), .cgSize, &s) ? s : nil
     }
 
     @discardableResult

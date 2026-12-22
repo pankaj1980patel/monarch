@@ -63,7 +63,7 @@ final class TitleBarMenu: NSObject {
         var v: CFTypeRef?
         guard AXUIElementCopyAttributeValue(e, kAXParentAttribute as CFString, &v) == .success, let v,
               CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
-        return unsafeBitCast(v, to: AXUIElement.self)
+        return unsafeDowncast(v, to: AXUIElement.self)
     }
 
     func show(for id: CGWindowID, at p: NSPoint) {
@@ -74,7 +74,7 @@ final class TitleBarMenu: NSObject {
         for kind in Pin.allCases {
             let item = NSMenuItem(title: kind.label, action: #selector(choose(_:)), keyEquivalent: "")
             item.target = self
-            item.representedObject = [Int(id), kind.rawValue] as [Any]
+            item.representedObject = PinChoice(id: id, kind: kind)
             item.state = current == kind ? .on : .off
             menu.addItem(item)
         }
@@ -82,8 +82,14 @@ final class TitleBarMenu: NSObject {
     }
 
     @objc private func choose(_ item: NSMenuItem) {
-        guard let v = item.representedObject as? [Any], let id = v.first as? Int, let raw = v.last as? String,
-              let kind = Pin(rawValue: raw) else { return }
-        workspaces.togglePin(kind, id: CGWindowID(id))
+        guard let c = item.representedObject as? PinChoice else { return }
+        workspaces.togglePin(c.kind, id: c.id)
     }
+}
+
+/// What a menu item stands for: pin this window this way.
+private final class PinChoice: NSObject {
+    let id: CGWindowID
+    let kind: Pin
+    init(id: CGWindowID, kind: Pin) { self.id = id; self.kind = kind }
 }

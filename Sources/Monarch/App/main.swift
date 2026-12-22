@@ -8,8 +8,8 @@ let monarchAgentLabel = "dev.monarch.Monarch.agent"
 let monarchHandoverNote = Notification.Name("dev.monarch.Monarch.handover")
 
 // `Monarch --recognize-text <file>`: OCR for a running Monarch, in a process that exits after
-// (see TextHelper). First: it never starts the app.
-TextHelper.runIfRequested()
+// (see TextRecognitionChild). First: it never starts the app.
+TextRecognitionChild.runIfRequested()
 
 // `monarch <command>` (this same binary, run with a command): talks to the running copy over
 // its socket and exits. Before everything else: it never starts an app or takes over.

@@ -7,13 +7,13 @@ final class Annotator: AnnotationSessionMaking {
     init() {}
 
     func makeSession(pointSize: CGSize, scale: CGFloat) -> AnnotationSession {
-        AnnotatorSession(pointSize: pointSize)
+        DrawingSession(pointSize: pointSize, scale: scale)
     }
 }
 
 /// One selection's tools. Colour and size are remembered for the next one.
 @MainActor
-final class AnnotatorSession: AnnotationSession {
+final class DrawingSession: AnnotationSession {
     private static let defaultsKey = "screenshot.annotation"
 
     private let drawing: AnnotationCanvas
@@ -22,9 +22,10 @@ final class AnnotatorSession: AnnotationSession {
     var toolbar: NSView { bar }
     var onAction: ((ScreenshotAction) -> Void)?
     var hasAnnotations: Bool { drawing.hasAnnotations }
+    var isEditing: Bool { drawing.isEditing }
 
-    init(pointSize: CGSize) {
-        drawing = AnnotationCanvas(frame: CGRect(origin: .zero, size: pointSize))
+    init(pointSize: CGSize, scale: CGFloat) {
+        drawing = AnnotationCanvas(frame: CGRect(origin: .zero, size: pointSize), scale: scale)
         drawing.style = Self.loadStyle()
         bar.setStyle(drawing.style)
         bar.setTool(nil)
@@ -74,15 +75,17 @@ final class AnnotatorSession: AnnotationSession {
             return true
         }
         switch intent {
-        case .tool(let kind): pick(kind)
+        case .tool(let kind):
+            if event.isARepeat { return true }            // holding the key must not toggle the tool on and off
+            pick(kind)
         case .undo: drawing.undo()
         case .redo: drawing.redo()
         case .delete: return drawing.deleteSelected()
         case .copy, .returnCopy: onAction?(.copy)
         case .save: onAction?(.save)
         case .pin: onAction?(.pin)
-        case .recognizeText: onAction?(.recognizeText)
-        case .transcript: onAction?(.showTranscript)
+        case .copyAllText: onAction?(.copyAllText)
+        case .selectText: onAction?(.selectText)
         case .escape:
             if drawing.selectedID != nil { drawing.select(nil) }
             else if drawing.tool != nil { pick(nil) }

@@ -33,7 +33,7 @@ public struct ShownCache: Sendable, Equatable {
     /// Records `frame` (global) of window `id` on the display it is mostly on. `z`: stacking
     /// position, 1 = top.
     public mutating func record(_ id: UInt32, frame: CGRect, z: Int, displays: [Display]) {
-        guard let d = Geometry.display(for: frame, in: displays), !d.uuid.isEmpty else { return }
+        guard let d = Geometry.display(for: frame, in: displays), d.hasStableUUID else { return }
         let v = d.visibleFrame
         let old = items[id]
         items[id] = Item(uuid: d.uuid, frame: frame.offsetBy(dx: -v.minX, dy: -v.minY), z: z > 0 ? z : (old?.z ?? 1000))
@@ -81,10 +81,10 @@ extension WorkspaceState {
         for uuid in removed.sorted() {
             let act = activeWorkspace(uuid)
             var snap = DisplaySnapshot(active: act, previous: previous?[uuid])
-            for (k, e) in hidden where e.scr == uuid {
-                hidden.removeValue(forKey: k)
-                guard let id = UInt32(k), exists(id), !e.isAsleep else { continue }
-                snap.entries[k] = e
+            for (id, e) in hidden where e.scr == uuid {
+                hidden.removeValue(forKey: id)
+                guard exists(id), !e.isAsleep else { continue }
+                snap.entries[String(id)] = e
                 out.append(Evacuee(id: id, entry: e, wasParked: true))
             }
             for (id, item) in shown.windows(on: uuid) where exists(id) && !isParked(id) && snap.entries[String(id)] == nil {
@@ -123,7 +123,7 @@ extension WorkspaceState {
             } else {
                 var parked = e
                 parked.px = nil; parked.py = nil                    // the park is yet to happen
-                hidden[k] = parked
+                hidden[id] = parked
                 plan.park.append((id, parked))
             }
         }

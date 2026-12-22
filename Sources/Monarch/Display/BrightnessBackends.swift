@@ -80,10 +80,10 @@ enum DDCBus {
         while case let e = IOIteratorNext(it), e != 0 {
             defer { IOObjectRelease(e) }
             guard IORegistryEntryGetName(e, &name) == KERN_SUCCESS else { continue }
-            let n = String(cString: name)
+            let n = String(cBuffer: name)
             if n == "AppleCLCD2" || n == "IOMobileFramebufferShim" {
                 var path = [CChar](repeating: 0, count: 1024)
-                framebuffer = IORegistryEntryGetPath(e, kIOServicePlane, &path) == KERN_SUCCESS ? String(cString: path) : ""
+                framebuffer = IORegistryEntryGetPath(e, kIOServicePlane, &path) == KERN_SUCCESS ? String(cBuffer: path) : ""
             } else if n == "DCPAVServiceProxy", !framebuffer.isEmpty {
                 let loc = IORegistryEntryCreateCFProperty(e, "Location" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String
                 if loc == "External", let s = create(kCFAllocatorDefault, e)?.takeRetainedValue() {

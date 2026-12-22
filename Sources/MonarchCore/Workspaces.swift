@@ -57,8 +57,8 @@ public struct WorkspaceState: Codable, Sendable, Equatable {
 
     /// Display UUID -> active workspace (1–10). Missing means 1.
     public var active: [String: Int] = [:]
-    /// Window ID (as a string) -> parked window.
-    public var hidden: [String: ParkedWindow] = [:]
+    /// Window ID -> parked window. Saved with the ids as strings (the JSON format, see `Stored`).
+    public var hidden: [UInt32: ParkedWindow] = [:]
     /// The boot session the window ids belong to (kern.bootsessionuuid). Window ids start
     /// again at every boot, so entries from an earlier boot could match unrelated new windows.
     /// Nil in files from before.
@@ -81,6 +81,35 @@ public struct WorkspaceState: Codable, Sendable, Equatable {
     public var pins: [String: Pin]?
 
     public init() {}
+
+    /// The workspaces.json layout: JSON keys are strings, so `hidden` is saved keyed by
+    /// String(id). Unchanged from older files, which still load.
+    private struct Stored: Codable {
+        var active: [String: Int]
+        var hidden: [String: ParkedWindow]
+        var boot: String?
+        var previous: [String: Int]?
+        var scratchpad: UInt32?
+        var snapshots: [String: DisplaySnapshot]?
+        var minimizedFrom: [String: MinimizedFrom]?
+        var fullScreen: [String: FullScreenWindow]?
+        var pins: [String: Pin]?
+    }
+
+    public init(from decoder: Decoder) throws {
+        let s = try Stored(from: decoder)
+        active = s.active
+        // A key that isn't a window id can't match a window: dropped.
+        hidden = Dictionary(s.hidden.compactMap { k, e in UInt32(k).map { ($0, e) } }, uniquingKeysWith: { a, _ in a })
+        boot = s.boot; previous = s.previous; scratchpad = s.scratchpad; snapshots = s.snapshots
+        minimizedFrom = s.minimizedFrom; fullScreen = s.fullScreen; pins = s.pins
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        try Stored(active: active, hidden: Dictionary(uniqueKeysWithValues: hidden.map { (String($0.key), $0.value) }),
+                   boot: boot, previous: previous, scratchpad: scratchpad, snapshots: snapshots,
+                   minimizedFrom: minimizedFrom, fullScreen: fullScreen, pins: pins).encode(to: encoder)
+    }
 
     /// Longest workspace label (characters) that fits the menu bar and the HUD.
     public static let maxNameLength = 12
@@ -124,12 +153,12 @@ public struct WorkspaceState: Codable, Sendable, Equatable {
     }
 
     public func activeWorkspace(_ uuid: String) -> Int { active[uuid] ?? 1 }
-    public func parked(_ id: UInt32) -> ParkedWindow? { hidden[String(id)] }
+    public func parked(_ id: UInt32) -> ParkedWindow? { hidden[id] }
 
     /// The display and workspace a minimized window belongs to: its asleep entry's, else
     /// where it was minimized. Nil when neither is known.
     public func minimizedOrigin(_ id: UInt32) -> MinimizedFrom? {
-        if let e = hidden[String(id)], e.isAsleep, !e.isScratchpad { return MinimizedFrom(scr: e.scr, ws: e.ws) }
+        if let e = hidden[id], e.isAsleep, !e.isScratchpad { return MinimizedFrom(scr: e.scr, ws: e.ws) }
         return minimizedFrom?[String(id)]
     }
 
@@ -148,7 +177,7 @@ public struct WorkspaceState: Codable, Sendable, Equatable {
         if minimizedFrom?.isEmpty == true { minimizedFrom = nil }
         return true
     }
-    public func isParked(_ id: UInt32) -> Bool { hidden[String(id)] != nil }
+    public func isParked(_ id: UInt32) -> Bool { hidden[id] != nil }
 
     /// The workspace owning a window that's in macOS full screen, if it is one.
     public func fullScreenOwner(_ id: UInt32) -> FullScreenWindow? { fullScreen?[String(id)] }
@@ -191,7 +220,7 @@ public struct WorkspaceState: Codable, Sendable, Equatable {
 
     /// Parked windows of workspace `n` on a display, bottom-most first (restore order).
     public func incoming(_ n: Int, on uuid: String) -> [(id: UInt32, entry: ParkedWindow)] {
-        hidden.compactMap { k, e in (e.scr == uuid && e.ws == n) ? UInt32(k).map { ($0, e) } : nil }
+        hidden.compactMap { id, e in (e.scr == uuid && e.ws == n) ? (id, e) : nil }
             .sorted { $0.entry.z > $1.entry.z }
     }
 
@@ -225,21 +254,38 @@ public enum Parking {
          CGPoint(x: sf.minX - size.width + 1, y: sf.minY + 40)]
     }
 
-    /// True if `frame` overlaps any display other than `home` by more than 2 pt each way,
-    /// i.e. a parked window would peek onto the other screen.
-    public static func overlapsOther(_ frame: CGRect, home: UInt32, displays: [Display]) -> Bool {
-        displays.contains { d in
-            guard d.id != home else { return false }
+    /// How much of `frame` lies on displays other than `home` (area; overlaps of 2 pt or less
+    /// each way don't count): a parked window peeks onto the other screen when it's above 0.
+    public static func overlapArea(_ frame: CGRect, home: UInt32, displays: [Display]) -> Double {
+        displays.reduce(0) { sum, d in
+            guard d.id != home else { return sum }
             let i = frame.intersection(d.frame)
-            return !i.isNull && i.width > 2 && i.height > 2
+            return !i.isNull && i.width > 2 && i.height > 2 ? sum + Double(i.width * i.height) : sum
         }
     }
 
-    /// Still where it was parked? (Within 6 pt; anything else means the user or an app moved it.)
-    public static func isAtPark(_ frame: CGRect, _ e: ParkedWindow) -> Bool {
-        guard let px = e.px, let py = e.py else { return true }      // park still in flight
-        return abs(frame.minX - px) < 6 && abs(frame.minY - py) < 6
+    public static func overlapsOther(_ frame: CGRect, home: UInt32, displays: [Display]) -> Bool {
+        overlapArea(frame, home: home, displays: displays) > 0
     }
+
+    /// Which of the tried parking spots to keep when every one peeked onto another display:
+    /// the one that peeks least (the earliest on a tie, as they're in preference order).
+    public static func leastOverlap(_ areas: [Double]) -> Int? {
+        areas.indices.min { (areas[$0], $0) < (areas[$1], $1) }
+    }
+
+    /// Where a window parked at `rel` (relative to a display's visible frame) goes back on `d`:
+    /// fitted to its size (the display may have changed since), in global coordinates.
+    public static func restoreFrame(_ rel: CGRect, on d: Display) -> CGRect {
+        fit(rel, into: d.visibleFrame.size).offsetBy(dx: d.visibleFrame.minX, dy: d.visibleFrame.minY)
+    }
+
+    /// Where a stranded window (off screen with no workspace) is brought back to on `d`: near
+    /// the top-left, at its own size.
+    public static func rescueFrame(size: CGSize, on d: Display) -> CGRect {
+        restoreFrame(CGRect(origin: CGPoint(x: rescueInset, y: rescueInset), size: size), on: d)
+    }
+    private static let rescueInset = 40.0
 
     /// Fits a relative frame into another display's visible size (overview drags across screens).
     public static func fit(_ rel: CGRect, into size: CGSize) -> CGRect {
@@ -268,6 +314,19 @@ public enum AppGather {
         public var isEmpty: Bool { park.isEmpty && relabel.isEmpty && restore.isEmpty }
         /// How many windows end up parked on N (for making room on top of it).
         public var parkedOnN: Int { park.count + relabel.count }
+    }
+
+    /// Sort keys for the windows being gathered or arranged: showing ones in window-server
+    /// order (`rank`, nil when the window server didn't list it), then parked ones by stack
+    /// position, optionally grouped by workspace first.
+    public static func stackKey(shownRank rank: Int?) -> Int { rank ?? 50_000 }
+    public static func stackKey(parked e: ParkedWindow, byWorkspace: Bool = false) -> Int {
+        100_000 + (byWorkspace ? e.ws * 1_000 : 0) + e.z
+    }
+
+    /// `located` windows with their sort keys, top-most first (ties by id, so the order is the same every run).
+    public static func ordered(_ located: [(id: UInt32, location: Location, key: Int)]) -> [(id: UInt32, location: Location)] {
+        located.sorted { ($0.key, $0.id) < ($1.key, $1.id) }.map { ($0.id, $0.location) }
     }
 
     /// `windows`: the app's windows, top-most first (the focused one is put first). `active`:
@@ -334,8 +393,8 @@ extension WorkspaceState {
     /// or was off): nothing can switch to them, so they're brought back. Removed and returned.
     public mutating func takeOnMissingDisplays(connected: Set<String>) -> [(id: UInt32, entry: ParkedWindow)] {
         var out: [(id: UInt32, entry: ParkedWindow)] = []
-        for (k, e) in hidden where !connected.contains(e.scr) { if let id = UInt32(k) { out.append((id, e)) } }
-        for o in out { hidden.removeValue(forKey: String(o.id)) }
+        for (id, e) in hidden where !connected.contains(e.scr) { out.append((id, e)) }
+        for o in out { hidden.removeValue(forKey: o.id) }
         // Kept for when that display returns (this boot): its windows go back to their workspaces.
         for uuid in Set(out.map(\.entry.scr)) {
             let mine = out.filter { $0.entry.scr == uuid && !$0.entry.isAsleep }
@@ -359,5 +418,72 @@ public enum WorkspaceArrival {
         let candidates = Set(fullScreen).union(top.map { [$0] } ?? [])
         if let recent = mru.first(where: { candidates.contains($0) }) { return recent }
         return top ?? fullScreen.first
+    }
+}
+
+extension Parking {
+    /// What a frame update means for a parked window.
+    public enum Update: Equatable, Sendable {
+        /// Still where it was parked.
+        case keep
+        /// Still off screen, somewhere else: record the new spot. macOS nudges parked windows
+        /// itself (the same window sits at y 759 or 768 depending on its size), and taking that
+        /// for "moved back by hand" dropped the window from its workspace while it stayed off
+        /// screen: ⌘Tab then showed it on the current workspace and couldn't bring it up.
+        case relearn(CGPoint)
+        /// Back on screen: the user (or the app) brought it back; it's no longer parked.
+        case unparked
+    }
+
+    public static func update(for frame: CGRect, entry e: ParkedWindow, offScreen: Bool) -> Update {
+        if offScreen {
+            if let px = e.px, let py = e.py, abs(frame.minX - px) < 6, abs(frame.minY - py) < 6 { return .keep }
+            return .relearn(frame.origin)
+        }
+        return .unparked
+    }
+}
+
+extension Parking {
+    /// True if `frame` sits where Monarch parks windows: at one of a display's parking spots
+    /// (x exact within a few points; y within the band macOS pulls parked windows up into,
+    /// e.g. 759 or 768 for a spot at 799). Used at launch to find windows a crash or a lost
+    /// entry left parked, without touching windows an app put off screen on purpose.
+    public static func looksParked(_ frame: CGRect, displays: [Display]) -> Bool {
+        displays.contains { d in
+            spots(for: frame.size, screen: d.frame).contains { p in
+                abs(frame.minX - p.x) <= 12 && abs(frame.minY - p.y) <= 60
+            }
+        }
+    }
+}
+
+extension WorkspaceState {
+    /// Removes the entries of windows that actually show on a display (a park cut off by a
+    /// quit, an app that refused the move): they look normal, so they aren't parked. `shows`
+    /// says whether a window is on a display; `moving` skips parks still on their way.
+    @discardableResult
+    public mutating func dropShown(shows: (UInt32) -> Bool, moving: (UInt32) -> Bool = { _ in false }) -> [UInt32] {
+        var out: [UInt32] = []
+        for id in Array(hidden.keys) {
+            // Asleep entries were never moved: their windows' frames are on screen by design.
+            guard hidden[id]?.isAsleep != true, !moving(id), shows(id) else { continue }
+            hidden.removeValue(forKey: id)
+            out.append(id)
+        }
+        return out.sorted()
+    }
+
+    /// Removes and returns the entries parked on the workspace their display is showing (a
+    /// restore cut off by a quit or restart): no switch would ever bring them back.
+    /// `eligible` filters (window exists, not being moved).
+    public mutating func takeOnShowingWorkspace(eligible: (UInt32) -> Bool) -> [(id: UInt32, entry: ParkedWindow)] {
+        var out: [(id: UInt32, entry: ParkedWindow)] = []
+        for (id, e) in hidden where e.ws == activeWorkspace(e.scr) {
+            guard eligible(id) else { continue }
+            out.append((id, e))
+        }
+        for o in out { hidden.removeValue(forKey: o.id) }
+        return out.sorted { $0.id < $1.id }
     }
 }

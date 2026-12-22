@@ -46,7 +46,9 @@ final class Toast {
     private func makePanel() -> NSPanel {
         let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: true)
-        p.level = .statusBar
+        // Above the overlays (.popUpMenu: overview, App Exposé, switcher), so a notice about
+        // what just happened ("Finder has no windows") isn't hidden behind them.
+        p.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = true
@@ -70,35 +72,5 @@ final class Toast {
         label = l
         panel = p
         return p
-    }
-}
-
-extension NSWindow {
-    /// Shows the window fully opaque, also when a fade-out is still running: setting
-    /// `alphaValue` directly doesn't stop an `animator()` fade, which would carry on to 0 and
-    /// leave the window up but invisible. A zero-length animation replaces the running one.
-    func showOpaque() {
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0
-            animator().alphaValue = 1
-        }
-        alphaValue = 1
-        orderFrontRegardless()
-    }
-}
-
-/// Accessibility: Reduce Motion and VoiceOver announcements for Monarch's own panels.
-enum Motion {
-    /// System Settings → Accessibility → Display → Reduce motion.
-    static var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
-    /// Fade length to use: none with Reduce Motion.
-    static func fade(_ seconds: Double) -> Double { reduced ? 0 : seconds }
-
-    /// Speaks `text` with VoiceOver (no-op without it): the panels are non-activating, so
-    /// VoiceOver wouldn't otherwise notice them.
-    static func announce(_ text: String) {
-        guard NSWorkspace.shared.isVoiceOverEnabled else { return }
-        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
-                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 }

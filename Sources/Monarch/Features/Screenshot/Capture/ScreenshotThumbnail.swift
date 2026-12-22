@@ -2,7 +2,8 @@ import AppKit
 
 /// The small preview in the bottom-right corner after a copy or save. Click opens the file, drag
 /// drops it into another app, the x closes it; it hides itself after a few seconds (hovering
-/// keeps it). Holds only a downscaled copy of the shot. One panel, reused.
+/// keeps it). Holds the shot until it hides; an unsaved one is written to a temp file only when
+/// clicked or dragged. One panel, reused.
 @MainActor
 final class ScreenshotThumbnail {
     private var panel: NSPanel?
@@ -10,8 +11,9 @@ final class ScreenshotThumbnail {
     private var hideWork: DispatchWorkItem?
     private var generation = 0
 
-    /// Shows `thumb` (already small) on `displayFrame`'s screen. `fileURL` may follow later with `setFile`.
-    func show(thumb: CGImage, scale: CGFloat, fileURL: URL?, on displayFrame: CGRect) {
+    /// Shows `thumb` (already small) on `displayFrame`'s screen. `fileURL` is where the shot was saved;
+    /// without one, `full` is written to a temp file when the thumbnail is clicked or dragged.
+    func show(thumb: CGImage, full: CGImage, scale: CGFloat, fileURL: URL?, on displayFrame: CGRect) {
         let screen = NSScreen.screens.first { $0.frame == displayFrame } ?? NSScreen.main
         guard let visible = screen?.visibleFrame else { return }
         generation += 1
@@ -32,7 +34,7 @@ final class ScreenshotThumbnail {
             view.onDragEnd = { [weak self] in self?.dismiss() }
         }
         view.frame = CGRect(origin: .zero, size: size)
-        view.set(image: thumb, fileURL: fileURL)
+        view.set(image: thumb, full: full, scale: scale, fileURL: fileURL)
         panel.setFrame(CGRect(origin: origin, size: size), display: false)
 
         let fade = Motion.fade(0.18)
@@ -46,9 +48,6 @@ final class ScreenshotThumbnail {
         }
         scheduleHide(after: 5)
     }
-
-    /// The shot's file is ready: click and drag work from now on.
-    func setFile(_ url: URL) { view?.fileURL = url }
 
     private func scheduleHide(after seconds: Double) {
         hideWork?.cancel()
@@ -97,7 +96,9 @@ final class ScreenshotThumbnail {
 
 @MainActor
 private final class ThumbnailView: NSView, NSDraggingSource {
-    var fileURL: URL?
+    private var fileURL: URL?
+    private var full: CGImage?
+    private var scale: CGFloat = 1
     var onClose: (() -> Void)?
     var onHover: ((Bool) -> Void)?
     var onDragEnd: (() -> Void)?
@@ -126,8 +127,10 @@ private final class ThumbnailView: NSView, NSDraggingSource {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func set(image: CGImage, fileURL: URL?) {
+    func set(image: CGImage, full: CGImage, scale: CGFloat, fileURL: URL?) {
         self.image = image
+        self.full = full
+        self.scale = scale
         self.fileURL = fileURL
         layer?.contents = image
         closeButton.isHidden = true
@@ -135,8 +138,34 @@ private final class ThumbnailView: NSView, NSDraggingSource {
 
     func clear() {
         image = nil
+        full = nil
         fileURL = nil
         layer?.contents = nil
+    }
+
+    /// The saved file, or a temp PNG written now (once) for a shot that was only copied.
+    /// The pointer is on the thumbnail: write the file now, off the main thread, so a click or
+    /// drag (which needs it at once) rarely has to encode a big shot itself.
+    private var writing = false
+    private func prewrite() {
+        guard fileURL == nil, !writing, let full else { return }
+        writing = true
+        let box = ImageBox(full), scale = self.scale
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let url = try? ScreenshotOutput.write(box.image, scale: scale, folder: ScreenshotOutput.tempFolder, format: .png)
+            await MainActor.run {
+                guard let self else { return }
+                self.writing = false
+                if self.fileURL == nil, self.full === box.image { self.fileURL = url }
+            }
+        }
+    }
+
+    private func fileForShot() -> URL? {
+        if fileURL == nil, let full {
+            fileURL = try? ScreenshotOutput.write(full, scale: scale, folder: ScreenshotOutput.tempFolder, format: .png)
+        }
+        return fileURL
     }
 
     @objc private func closeTapped() { onClose?() }
@@ -149,7 +178,7 @@ private final class ThumbnailView: NSView, NSDraggingSource {
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
     }
 
-    override func mouseEntered(with event: NSEvent) { closeButton.isHidden = false; onHover?(true) }
+    override func mouseEntered(with event: NSEvent) { closeButton.isHidden = false; onHover?(true); prewrite() }
     override func mouseExited(with event: NSEvent) { closeButton.isHidden = true; onHover?(false) }
 
     override func mouseDown(with event: NSEvent) { downAt = convert(event.locationInWindow, from: nil) }
@@ -157,17 +186,18 @@ private final class ThumbnailView: NSView, NSDraggingSource {
     override func mouseUp(with event: NSEvent) {
         guard downAt != nil else { return }
         downAt = nil
-        if let url = fileURL {
+        if let url = fileForShot() {
             NSWorkspace.shared.open(url)
             onClose?()
         }
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let start = downAt, let url = fileURL, let image else { return }
+        guard let start = downAt, let image else { return }
         let p = convert(event.locationInWindow, from: nil)
         guard hypot(p.x - start.x, p.y - start.y) > 4 else { return }
         downAt = nil
+        guard let url = fileForShot() else { return }
         onHover?(true)                                   // no auto-hide while dragging
         let item = NSDraggingItem(pasteboardWriter: url as NSURL)
         let preview = NSImage(cgImage: image, size: bounds.size)

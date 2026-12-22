@@ -5,6 +5,7 @@ import MonarchCore
 /// Listens on a Unix socket in the app's support folder (folder 700, socket 600, and the peer's
 /// uid must be ours) for the `monarch` command. Event driven: a dispatch source wakes on a
 /// new connection, each connection is read on its own queue, and the command runs on main.
+/// `start`, its retries and `stop` all run on the main thread, so they never race.
 final class CommandServer: @unchecked Sendable {
     /// Runs on the main actor; returns the reply (`CommandProtocol.ok` / `fail`).
     var handler: (@MainActor @Sendable (MonarchCommand) -> String)?
@@ -16,11 +17,16 @@ final class CommandServer: @unchecked Sendable {
 
     /// What we bound: stop() removes the socket file only if it is still this one.
     private var bound: (dev: dev_t, ino: ino_t)?
+    /// Set by stop(): a retry still waiting (a handover in progress) doesn't bind after quit.
+    private var stopped = false
 
     /// Binds the socket. A leftover file from a crash is removed. A file a live process still
     /// answers on belongs to a copy that is shutting down (a handover waits for it to quit) or
     /// to another build: wait briefly for it to go, then leave it alone rather than steal it.
     func start(attempt: Int = 0) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        if attempt == 0 { stopped = false }
+        guard !stopped, fd < 0 else { return }
         let dir = CommandSocket.directory.path
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true,
                                                  attributes: [.posixPermissions: 0o700])
@@ -29,7 +35,7 @@ final class CommandServer: @unchecked Sendable {
         guard let addr = CommandSocket.address(path) else { Log.error(.app, "command socket: path too long"); return }
         if Self.isLive(path) {
             guard attempt < 6 else { Log.error(.app, "command socket: another Monarch answers on it, not taking it"); return }
-            queue.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.start(attempt: attempt + 1) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.start(attempt: attempt + 1) }
             return
         }
         unlink(path)                                     // stale: nobody answers
@@ -59,6 +65,7 @@ final class CommandServer: @unchecked Sendable {
     }
 
     func stop() {
+        stopped = true
         source?.cancel()                                   // closes the socket (its cancel handler)
         source = nil
         guard fd >= 0 else { return }

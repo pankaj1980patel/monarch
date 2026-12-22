@@ -32,7 +32,8 @@ final class SwitcherController {
     private var panelScreen = NSRect.zero
     private var panelTwoScreens = false
     private var index = 0
-    private var workspaces = WorkspaceState()
+    /// The workspace state as it was when the panel opened (labels don't change while it's up).
+    private var state = WorkspaceState()
     private var showWork: DispatchWorkItem?
     private var monitors: [Any] = []
     private var openedAt: Double = 0
@@ -56,7 +57,13 @@ final class SwitcherController {
         panel.onClick = { [unowned self] i in index = i; finish(commit: true) }
         // ⌘W / ⌘Q take an entry out only when the window is really gone (a save dialog keeps it),
         // which is when the engine reports its removal (a quit reports every window of the app).
-        engine.onRemove { [unowned self] id in remove { $0 == id } }
+        engine.onRemove { [unowned self] id in
+            remove { $0 == id }
+            if !bundleIDs.isEmpty {
+                let live = Set(engine.windows.values.map(\.pid))
+                bundleIDs = bundleIDs.filter { live.contains($0.key) }
+            }
+        }
     }
 
     var isOpen: Bool { list != nil }
@@ -84,8 +91,8 @@ final class SwitcherController {
         let screens = displays.displays
         let cursor = AutoFocusManager.cursor()
         let mouseDisplay = screens.first { $0.frame.contains(cursor) } ?? screens.first
-        workspaces = workspaceManager.state
-        let ws = workspaces
+        state = workspaceManager.state
+        let ws = state
 
         func usable(_ id: CGWindowID) -> Bool {
             guard let w = engine.windows[id] else { return false }
@@ -126,7 +133,7 @@ final class SwitcherController {
         // Panel goes on the focused window's screen for ⌘Tab, the mouse's screen for ⌘`.
         let focusedDisplay = engine.focusedID.flatMap { engine.windows[$0] }.flatMap { Geometry.display(for: $0.frame, in: screens) }
         let target = workspaceOnly ? mouseDisplay : (focusedDisplay ?? mouseDisplay)
-        let screenFrame = Self.cocoaScreen(for: target?.id)?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
+        let screenFrame = NSScreen.screen(for: target?.id)?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
         items = ids.map { item(for: $0, screens: screens) }
         panelScreen = screenFrame
         panelTwoScreens = screens.count > 1
@@ -231,13 +238,9 @@ final class SwitcherController {
         let w = engine.windows[id]
         let pid = w?.pid ?? 0
         let minimized = w?.isMinimized == true
-        let origin = minimized ? workspaces.minimizedOrigin(id) : nil
-        let home: Display? = {
-            if let o = origin, let d = screens.first(where: { $0.uuid == o.scr }) { return d }
-            if let h = workspaces.parked(id) { return screens.first { $0.uuid == h.scr } }
-            return w.flatMap { Geometry.display(for: $0.frame, in: screens) }
-        }()
-        var (n, shown) = workspaces.workspace(of: id, displayUUID: home?.uuid ?? "")
+        let origin = minimized ? state.minimizedOrigin(id) : nil
+        let home = WindowHome.display(origin: origin, parked: state.parked(id), frame: w?.frame, in: screens)
+        var (n, shown) = state.workspace(of: id, displayUUID: home?.uuid ?? "")
         if let o = origin { n = o.ws }
         if minimized { shown = false }
         let title = w?.title ?? ""
@@ -249,7 +252,7 @@ final class SwitcherController {
     /// Icons at the largest size the switcher draws them (shared, small bitmaps).
     private func icon(_ pid: pid_t) -> NSImage? { AppIcons.icon(pid, points: SwitcherPanel.G.icon, shadow: true) }
 
-    /// Bundle ids by process, looked up once per app.
+    /// Bundle ids by process, looked up once per app; an app's entry goes with its last window.
     private var bundleIDs: [pid_t: String] = [:]
     private func bundleID(_ pid: pid_t) -> String? {
         if let b = bundleIDs[pid] { return b }
@@ -323,10 +326,4 @@ final class SwitcherController {
         panel.drawNow()
     }
 
-    static func cocoaScreen(for displayID: UInt32?) -> NSScreen? {
-        guard let displayID else { return nil }
-        return NSScreen.screens.first {
-            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
-        }
-    }
 }

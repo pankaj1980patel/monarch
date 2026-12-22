@@ -1,8 +1,9 @@
 import CoreGraphics
 import Foundation
+import MonarchCore
 import Synchronization
 
-/// Listen-only mouse-move tap on its own thread.
+/// Listen-only mouse tap on its own thread.
 ///
 /// Per mouse move it does one thing: find which display the cursor is on (a check against
 /// at most a few cached rects). Crossing to another display is reported at once; otherwise,
@@ -21,23 +22,31 @@ final class MouseTracker: @unchecked Sendable {
     }
     private let state = Mutex(State())
 
-    /// Called on the main queue: (new display, cursor position in AX coordinates).
-    var onCross: (@Sendable (UInt32, CGPoint) -> Void)?
+    /// Called on the main queue with the display the cursor moved onto.
+    var onCross: (@Sendable (UInt32) -> Void)?
     /// Called on the main queue once the cursor has rested for `hoverPause` on one display.
     var onHover: (@Sendable () -> Void)?
     /// Called on the main queue if macOS refuses the tap.
     var onFailure: (@Sendable () -> Void)?
 
-    private var tap: CFMachPort?
+    /// Moves, plus drags: a drag only keeps the current display up to date, so dropping
+    /// something on another display isn't reported as a crossing (it would steal focus).
+    private lazy var tap = EventTapThread(
+        name: "monarch.mouse", events: [.mouseMoved, .leftMouseDragged, .rightMouseDragged],
+        keepEnabled: { [unowned self] in wanted },
+        handler: { [unowned self] type, event in
+            moved(event.location, dragging: type != .mouseMoved)
+            return event
+        })
     /// Hover checks run here, not on the main thread; only a real hover hops to main.
     private let hoverQueue = DispatchQueue(label: "monarch.mouse.hover", qos: .userInitiated)
-    private var thread: Thread?
-    private let ready = DispatchSemaphore(value: 0)
+
+    private var wanted: Bool { state.withLock { $0.crossEnabled || $0.hoverEnabled } }
 
     func update(displays: [(id: UInt32, frame: CGRect)], cursor: CGPoint) {
         state.withLock { s in
             s.displays = displays
-            s.current = displays.first(where: { $0.frame.contains(cursor) })?.id ?? s.current
+            s.current = DisplayHitTest.id(at: cursor, in: displays) ?? s.current
         }
     }
 
@@ -47,69 +56,35 @@ final class MouseTracker: @unchecked Sendable {
         let want = cross || hover
         // (Re)create the tap if it doesn't exist: macOS refuses it while Accessibility is
         // still being granted, so a later configure() (e.g. on grant) simply tries again.
-        if want && tap == nil { startThread() }
-        if let tap { CGEvent.tapEnable(tap: tap, enable: want) }
+        if want, !tap.start(), let f = onFailure { DispatchQueue.main.async { f() } }
+        tap.setEnabled(want)
     }
 
-    var isActive: Bool { tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false }
+    var isActive: Bool { tap.isEnabled }
 
     /// Tells the tracker the cursor was moved programmatically (⌃⌥ N), so it doesn't
     /// report that as a crossing.
     func setCurrent(_ id: UInt32) { state.withLock { $0.current = id } }
 
-    private func startThread() {
-        let t = Thread { [self] in
-            let mask = CGEventMask(1 << CGEventType.mouseMoved.rawValue)
-            let created = CGEvent.tapCreate(
-                tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly,
-                eventsOfInterest: mask,
-                callback: { _, type, event, refcon in
-                    guard let refcon else { return Unmanaged.passUnretained(event) }
-                    let me = Unmanaged<MouseTracker>.fromOpaque(refcon).takeUnretainedValue()
-                    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-                        me.reenable()
-                    } else {
-                        me.moved(event.location)
-                    }
-                    return Unmanaged.passUnretained(event)
-                },
-                userInfo: Unmanaged.passUnretained(self).toOpaque())
-            tap = created
-            ready.signal()
-            guard let created else {
-                if let f = onFailure { DispatchQueue.main.async { f() } }
-                return
-            }
-            let src = CFMachPortCreateRunLoopSource(nil, created, 0)
-            CFRunLoopAddSource(CFRunLoopGetCurrent(), src, .commonModes)
-            CFRunLoopRun()
-        }
-        t.name = "monarch.mouse"
-        t.qualityOfService = .userInteractive
-        thread = t
-        t.start()
-        ready.wait()   // tap exists (or failed) before configure() continues
-    }
-
-    private func reenable() {
-        let want = state.withLock { $0.crossEnabled || $0.hoverEnabled }
-        if want, let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+    /// Tears the tap and its thread down (a later `configure` makes a new one).
+    func stop() {
+        state.withLock { $0.crossEnabled = false; $0.hoverEnabled = false; $0.hoverPending = false }
+        tap.stop()
     }
 
     /// Runs on the tap thread for every mouse move. No allocation, no AX, no AppKit.
-    private func moved(_ p: CGPoint) {
+    private func moved(_ p: CGPoint, dragging: Bool) {
         enum Outcome { case none, cross(UInt32), scheduleHover }
         let now = PerformanceMonitor.now()
         let outcome: Outcome = state.withLock { s in
-            var id = s.current
-            for d in s.displays where d.frame.contains(p) { id = d.id; break }
+            let id = DisplayHitTest.id(at: p, in: s.displays) ?? s.current
             if id != s.current {
                 let had = s.current != 0
                 s.current = id
                 s.hoverPending = false
-                return had && s.crossEnabled ? .cross(id) : .none
+                return had && s.crossEnabled && !dragging ? .cross(id) : .none
             }
-            guard s.hoverEnabled else { return .none }
+            guard s.hoverEnabled, !dragging else { return .none }
             s.lastMove = now
             if s.hoverPending { return .none }
             s.hoverPending = true
@@ -118,7 +93,7 @@ final class MouseTracker: @unchecked Sendable {
         switch outcome {
         case .none: break
         case let .cross(id):
-            if let f = onCross { DispatchQueue.main.async { f(id, p) } }
+            if let f = onCross { DispatchQueue.main.async { f(id) } }
         case .scheduleHover:
             scheduleHoverCheck(after: Self.hoverPause)
         }

@@ -30,25 +30,35 @@ enum WindowPreviews {
     /// A captured picture (CGImage crosses from the capture tasks to the main actor).
     struct Picture: @unchecked Sendable { let image: CGImage }
 
-    /// Captures `ids` concurrently; each picture is delivered on the main actor as it arrives.
-    /// `pixels(id, points)` gives the longest side, in pixels, to capture a window of that size at.
+    /// Most windows captured at once: each capture holds a window-sized bitmap and a
+    /// WindowServer round trip, and an app with dozens of windows shouldn't start them all.
+    private static let maxConcurrent = 4
+
+    /// Captures `ids`, a few at a time; each picture is delivered on the main actor as it arrives.
+    /// `longestSide(id)` gives the longest side, in pixels, to capture that window at.
     /// Windows ScreenCaptureKit doesn't know (minimized, another user's) are skipped.
-    /// `done` runs on the main actor once every capture has finished or failed.
+    /// `done` runs on the main actor once every capture has finished or failed. Cancelling the
+    /// returned task stops the rest, and neither `each` nor `done` runs after that.
+    @discardableResult
     static func capture(_ ids: [CGWindowID], longestSide: @escaping @Sendable (CGWindowID) -> CGFloat,
                         each: @escaping @MainActor @Sendable (CGWindowID, Picture) -> Void,
-                        done: @escaping @MainActor @Sendable () -> Void = {}) {
-        guard !ids.isEmpty else { Task { @MainActor in done() }; return }
+                        done: @escaping @MainActor @Sendable () -> Void = {}) -> Task<Void, Never> {
         Task.detached(priority: .userInitiated) {
-            guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) else {
-                await MainActor.run { done() }
+            guard !ids.isEmpty else { await MainActor.run { done() }; return }
+            guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false),
+                  !Task.isCancelled else {
+                if !Task.isCancelled { await MainActor.run { done() } }
                 return
             }
             let wanted = Set(ids)
             let windows = content.windows.filter { wanted.contains($0.windowID) }
             await withTaskGroup(of: Void.self) { group in
-                for w in windows {
+                var next = windows.makeIterator()
+                func add() {
+                    guard let w = next.next() else { return }
                     nonisolated(unsafe) let window = w
                     group.addTask {
+                        guard !Task.isCancelled else { return }
                         let id = window.windowID
                         let f = window.frame
                         guard f.width > 1, f.height > 1 else { return }
@@ -60,13 +70,20 @@ enum WindowPreviews {
                         cfg.showsCursor = false
                         cfg.ignoreShadowsSingleWindow = true
                         cfg.capturesAudio = false
-                        guard let img = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg) else { return }
+                        guard let img = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg),
+                              !Task.isCancelled else { return }
                         let picture = Picture(image: img)
                         await MainActor.run { each(id, picture) }
                     }
                 }
+                for _ in 0..<maxConcurrent { add() }
+                // Each finished capture makes room for the next window.
+                while await group.next() != nil {
+                    if Task.isCancelled { group.cancelAll(); break }
+                    add()
+                }
             }
-            await MainActor.run { done() }
+            if !Task.isCancelled { await MainActor.run { done() } }
         }
     }
 }
