@@ -1,10 +1,10 @@
 cask "monarch" do
   version "0.1.0"
-  sha256 "ea6616d5537de9c51b29137253bdf6282f352284a15b75853ff6952f6c3842d9"
+  sha256 "21a8bc61afe2593246297096a180ac9d58ec979fcc7b1ee66c2560e7fc1deebc"
 
   url "https://github.com/pankaj1980patel/monarch/releases/download/v#{version}/Monarch-#{version}.zip"
   name "Monarch"
-  desc "Lightweight window manager: snapping, workspaces, window switcher, overview, gestures"
+  desc "Lightweight window manager with screenshots and display brightness"
   homepage "https://github.com/pankaj1980patel/monarch"
 
   livecheck do
