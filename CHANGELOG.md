@@ -4,11 +4,14 @@ All notable changes to Monarch are listed here. Versions follow [semantic versio
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-22
+
 ### Added
 - **Monarch Shot and Monarch Displays:** the screenshot tool and the display brightness controls as small menu bar apps of their own, for use without the window manager. Same code as in Monarch (now the ShotKit and DisplaysKit libraries); while Monarch runs they leave the menu bar and let it handle the keys and displays, and take over again when it quits. Each has Launch at Login, its own log and its own settings.
 - App icons for all three apps.
 - `scripts/build-app.sh --app shot|displays` and `--all`.
 - **Homebrew tap of its own:** the casks moved to [pankaj1980patel/homebrew-monarch](https://github.com/pankaj1980patel/homebrew-monarch), so `brew install --cask pankaj1980patel/monarch/monarch` (or `monarch-shot`, `monarch-displays`) works without a `brew tap` with a URL first. Homebrew 7 needs `brew trust pankaj1980patel/monarch` once.
+- Apps installed with Homebrew open without macOS's "could not verify" warning (the casks clear the download mark, as the apps aren't notarized yet); manual downloads use **Open Anyway** in Privacy & Security.
 - **Monarch OCR, one text reader for Monarch and Monarch Shot:** a background helper app inside both that stays running between reads (it quits after half an hour idle). macOS compiles its text model once for both apps instead of once per app, and a read is a socket round trip (about 0.1 s) instead of a new process. Reads are one at a time; a failed read gets a fresh helper.
 - **Quick read first:** when the accurate read is slow (macOS compiling its text model), Vision's fast model reads the shot in a separate process in about 0.1 s and its text is copied or shown at once; the accurate text replaces it when ready (on the clipboard only if nothing else was copied in between).
 
@@ -90,5 +93,6 @@ First release.
 - Trackpad gestures: four-finger workspace switching, three-finger overview and App Exposé, resting thumb rejection, scroll blocking during swipes.
 - Shortcut sheet, gesture status, `config.json` checked before it's applied, Launch at Login with crash restart.
 
-[Unreleased]: https://github.com/pankaj1980patel/monarch/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/pankaj1980patel/monarch/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/pankaj1980patel/monarch/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/pankaj1980patel/monarch/releases/tag/v0.1.0

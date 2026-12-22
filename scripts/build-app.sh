@@ -51,7 +51,7 @@ case "$APP" in
   displays) PRODUCT=MonarchDisplays APP_NAME="Monarch Displays" BUNDLE_ID=dev.monarch.Displays ;;
   *) echo "unknown app: $APP (monarch, shot or displays)"; exit 2 ;;
 esac
-VERSION=0.1.0
+VERSION=0.1.1
 DEST="$HOME/Applications/$APP_NAME.app"
 # Monarch's folder holds the signing keychain all three apps are signed with.
 SUPPORT="$HOME/Library/Application Support/Monarch"
