@@ -18,7 +18,12 @@ cask "monarch-shot" do
 
   uninstall quit: "dev.monarch.Shot"
 
+  # The OCR helper's files are shared with Monarch; it makes them again when needed.
   zap trash: [
+    "~/Library/Application Support/Monarch OCR",
+    "~/Library/Caches/dev.monarch.OCR",
+    "~/Library/Caches/dev.monarch.Shot",
+    "~/Library/Logs/Monarch OCR",
     "~/Library/Logs/Monarch Shot",
     "~/Library/Preferences/dev.monarch.Shot.plist",
   ]

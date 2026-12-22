@@ -60,6 +60,7 @@ nonisolated(unsafe) let allSuites: [any Suite.Type] = [      // read once, by ma
     TextLayoutTests.self,
     SelectableTextTests.self,
     OCRModelPolicyTests.self,
+    OCRWorkerTests.self,
     AnnotationTests.self,
     CaptureGeometryTests.self,
     ScrollStitcherTests.self,

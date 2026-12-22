@@ -1,5 +1,6 @@
 import AppKit
 import MonarchKit
+import OCRKit
 import ShotKit
 
 // `MonarchShot --recognize-text …`: OCR in a process that exits after (see

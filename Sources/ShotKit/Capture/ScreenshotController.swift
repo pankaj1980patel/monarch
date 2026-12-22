@@ -272,9 +272,9 @@ public final class ScreenshotController {
         case .selectText:
             view.beginLiveText()
             let gen = generation
-            text.readInPlace(base) { [weak self, weak view] result in
+            text.readInPlace(base) { [weak self, weak view] result, isFinal in
                 guard let self, let view, self.open, self.generation == gen else { return }
-                view.showLiveText(result)
+                view.showLiveText(result, isFinal: isFinal)
             }
         case .pin:
             let image = view.render(base)

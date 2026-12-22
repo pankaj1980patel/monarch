@@ -25,20 +25,31 @@ extension SelectionOverlayView {
         }
     }
 
-    func showLiveText(_ result: ShotText) {
+    /// `isFinal` false: a quick read, shown while the accurate one finishes. The final reading
+    /// replaces it unless text is already selected (the selection would jump); a final reading
+    /// that finds nothing, or only a code, leaves the quick read where it is.
+    func showLiveText(_ result: ShotText, isFinal: Bool = true) {
         guard let v = liveText, let sel = selection else { return }
+        let ready = "Drag to select · ⌘C copies (all if none) · Esc"
         switch result {
         case .text(let pieces, let plain):
             let t = SelectableText(pieces: pieces, size: sel.size)
-            guard !t.isEmpty else { return showLiveText(.empty) }
+            guard !t.isEmpty else { return showLiveText(.empty, isFinal: isFinal) }
+            if isFinal, v.hasText, !v.selection.isEmpty {
+                liveStatus = ready
+                refresh()
+                return
+            }
             liveTextPlain = plain
             v.show(t)
-            liveStatus = "Drag to select · ⌘C copies (all if none) · Esc"
+            liveStatus = isFinal ? ready : "Quick read: checking it… · " + ready
             if let m = mouse { pointerMoved(to: m) }
         case .code(let payload):
+            guard !v.hasText else { liveStatus = ready; refresh(); return }
             onCommit?(self, .copyCode(payload))
             return
         case .empty, .failed:
+            guard !v.hasText else { liveStatus = ready; refresh(); return }
             let failed = if case .failed = result { true } else { false }
             endLiveText()
             liveStatus = failed ? "Couldn't read the text" : "No text found"

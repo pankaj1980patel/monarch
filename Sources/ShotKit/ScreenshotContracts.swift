@@ -1,3 +1,4 @@
+import OCRKit
 import AppKit
 import CoreGraphics
 import MonarchCore
@@ -133,14 +134,16 @@ protocol TextRecognizing {
     /// ("Copied 12 lines" / "No text found").
     func recognizeAndCopy(_ image: CGImage, notice: @escaping (String) -> Void)
     /// Recognizes the text in `image` with where each word sits, for selecting it on the shot
-    /// itself. `done` runs on the main actor, and not at all if a newer request replaced this one.
-    func readInPlace(_ image: CGImage, done: @escaping @MainActor (ShotText) -> Void)
+    /// itself. `done` runs on the main actor, and not at all if a newer request replaced this
+    /// one: first with a quick read (`isFinal` false) when the accurate read is slow, then once
+    /// with the final reading.
+    func readInPlace(_ image: CGImage, done: @escaping @MainActor (_ result: ShotText, _ isFinal: Bool) -> Void)
     /// Stops a reading still under way (its `done` never runs).
     func cancelReading()
 }
 
 /// What `readInPlace` found.
-enum ShotText {
+enum ShotText: Sendable {
     /// Vision's pieces (about one per line) with their words; `plain` is all of it in reading order.
     case text(pieces: [[RecognizedWord]], plain: String)
     /// A QR or other code with next to no text around it.

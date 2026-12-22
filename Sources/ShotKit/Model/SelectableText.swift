@@ -1,3 +1,4 @@
+import OCRKit
 import CoreGraphics
 import MonarchKit
 

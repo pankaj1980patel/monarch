@@ -39,7 +39,17 @@ Two of those features also come as small apps of their own, for when you don't w
 | **Monarch Shot** | The screenshot tool: ⌘⇧ X region or window, annotate, copy, save, pin; ⌘⇧ 1 copies text (OCR) or a QR code; scrolling captures. Its menu has every capture mode and its settings (save folder, PNG / JPEG / HEIC, thumbnail, copy on select). | Screen Recording (plus Accessibility for a scrolling capture's ⌘↩ and Auto-scroll) |
 | **Monarch Displays** | A brightness slider per display (macOS, DDC or software dimming), Auto Brightness that follows the Mac, and a ☀ button on the Touch Bar. | Nothing |
 
-They're the same code as in Monarch, so you never need them next to it: while Monarch runs, they leave the menu bar and let Monarch handle the keys and the displays, and they take over again when Monarch quits. Each has Launch at Login in its menu. Monarch Shot's keys can be changed with `defaults write dev.monarch.Shot shortcuts -dict screenshot.region "cmd+shift+x" screenshot.text "cmd+shift+1"` (then quit and reopen it); the other modes (`screenshot.window`, `screenshot.screen`, `screenshot.scroll`, `screenshot.pin`) have no key until you give them one.
+They're the same code as in Monarch, so you never need them next to it: while Monarch runs, they leave the menu bar and let Monarch handle the keys and the displays, and they take over again when Monarch quits. Each has Launch at Login in its menu. Monarch and Monarch Shot read text with one shared helper, so macOS prepares its text model once for both (see [Reading text](#reading-text)). Monarch Shot's keys can be changed with `defaults write dev.monarch.Shot shortcuts -dict screenshot.region "cmd+shift+x" screenshot.text "cmd+shift+1"` (then quit and reopen it); the other modes (`screenshot.window`, `screenshot.screen`, `screenshot.scroll`, `screenshot.pin`) have no key until you give them one.
+
+### Reading text
+
+⌘⇧ 1 (copy the text) and ⌘⇧ T (select it on the shot) read text with Apple's Vision, never inside the app itself: a small background helper, **Monarch OCR** (`Monarch OCR.app` inside Monarch and Monarch Shot), does it for both apps.
+
+- **One text model for both apps.** macOS compiles its accurate text model for each app that uses it: about half a minute on a busy Mac, again after each macOS update, and the result is kept in that app's cache folder. With one helper it is compiled and kept once (`~/Library/Caches/dev.monarch.OCR`), whichever app reads first. After an update (of the app or of macOS), each app reads a line of sample text in the background 15 s after launch, so that wait usually happens before you need it.
+- **Stays running between reads.** A read is a round trip to the helper (about 0.1 s for a line of text). The helper uses 20 to 60 MB and quits after half an hour without a read; the next read starts it again (under half a second once the model is compiled).
+- **A quick read first.** When the accurate read takes longer than 0.8 s (macOS compiling the model), Vision's fast model reads the shot in a separate process in about a tenth of a second, even while the compile runs. Its text is copied or shown at once, marked "quick read: checking it…", and the accurate text replaces it when it arrives. The clipboard is replaced only if you haven't copied something else since, and text you've already selected on the shot stays put.
+- **One read at a time, and it can't get stuck.** Reads wait in line (two compiles at once are what made reads fail), a read that takes more than two minutes stops the helper, and after a failed read the helper exits so the next read gets a fresh one.
+- The helper talks to the apps over a socket in `~/Library/Application Support/Monarch OCR/` (folder `700`, socket `600`) and answers only your own user's apps. It has no network access and keeps nothing on disk but the compiled model. It logs to `~/Library/Logs/Monarch OCR/monarch-ocr.log`.
 
 ### Built to stay out of the way
 
@@ -463,15 +473,17 @@ To make a release zip, run `scripts/build-app.sh --release` (with `--app` or `--
 **Project layout:**
 - `Sources/MonarchCore`: pure logic (geometry, layouts, workspaces, gestures, config) with no AppKit, so it can be checked on its own.
 - `Sources/MonarchKit`: what every app shares: the log, global shortcuts, the display list, notices, Launch at Login.
+- `Sources/OCRKit`: reading text with Vision, the shared helper (`OCRWorker`) and its socket protocol.
 - `Sources/ShotKit`: screenshots (capture, annotate, pin, OCR, scrolling capture), with the pure parts in `Model/`.
 - `Sources/DisplaysKit`: display brightness (macOS, DDC, software dimming, Auto Brightness, the Touch Bar, the menu sliders).
 - `Sources/Monarch`: the window manager app (Accessibility, workspaces, gestures, UI), with one folder per feature in `Features/`. It links ShotKit and DisplaysKit.
 - `Sources/MonarchShot`, `Sources/MonarchDisplays`: the two small apps around ShotKit and DisplaysKit.
+- `Sources/MonarchOCR`: the Monarch OCR helper app.
 - `Tests/MonarchChecks`: checks for the pure logic.
 
 ## Logs and issue reports
 
-Monarch logs what it does (Monarch Shot and Monarch Displays to `~/Library/Logs/Monarch Shot/monarch-shot.log` and `~/Library/Logs/Monarch Displays/monarch-displays.log`) (launch and quit, config, shortcuts that failed to register, workspace switches and windows that couldn't be moved, display changes, gestures) to `~/Library/Logs/Monarch/monarch.log`. The file is kept across restarts and rotates at 1 MB. Window titles are never logged. The same lines go to the system log under `dev.monarch.Monarch`:
+Monarch logs what it does (launch and quit, config, shortcuts that failed to register, workspace switches and windows that couldn't be moved, display changes, gestures) to `~/Library/Logs/Monarch/monarch.log`. The other apps log to `~/Library/Logs/Monarch Shot/monarch-shot.log`, `~/Library/Logs/Monarch Displays/monarch-displays.log` and `~/Library/Logs/Monarch OCR/monarch-ocr.log`. The file is kept across restarts and rotates at 1 MB. Window titles are never logged. The same lines go to the system log under `dev.monarch.Monarch`:
 
 ```sh
 log show --last 1h --predicate 'subsystem == "dev.monarch.Monarch"'

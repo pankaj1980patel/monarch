@@ -7,6 +7,9 @@
 #   --app shot | displays           Monarch Shot.app / Monarch Displays.app instead (default: monarch)
 #   --all                           all three apps, one after the other (with --run or --release)
 #
+# Monarch and Monarch Shot carry Monarch OCR.app in Contents/Helpers: the text reader they share
+# (one compiled copy of macOS's text model per user instead of one per app).
+#
 # Signing: macOS ties the Accessibility grant to the app's code signature. An ad-hoc
 # signature changes on every build, which would make you re-grant Accessibility each
 # time. So this script creates a local self-signed "Monarch Local Signing" certificate
@@ -60,9 +63,9 @@ SIGNING_BACKUP="${MONARCH_SIGNING_BACKUP:-$HOME/Documents/Work/secrets/monarch/m
 cd "$ROOT"
 # A failed build must stop here: otherwise the previous binary would be signed and installed
 # as if it were new.
-build() {   # build [triple]: builds the app, prints nothing on success but warnings
-  local args=(-c release --product "$PRODUCT")
-  [[ -n "${1:-}" ]] && args+=(--triple "$1")
+build() {   # build <product> [triple]: builds it, prints nothing on success but warnings
+  local args=(-c release --product "$1")
+  [[ -n "${2:-}" ]] && args+=(--triple "$2")
   echo "→ swift build ${args[*]}"
   local log; log="$(mktemp -t monarch-build)"
   if ! swift build "${args[@]}" > "$log" 2>&1; then
@@ -74,19 +77,27 @@ build() {   # build [triple]: builds the app, prints nothing on success but warn
   grep -E 'warning:|error:' "$log" | sort -u | head -20 || true
   rm -f "$log"
 }
-if (( RELEASE )); then
-  # Two single-architecture builds joined with lipo: a multi-arch `swift build` needs Xcode.
-  BIN="$(mktemp -d)/$PRODUCT"
-  for triple in arm64-apple-macosx15.0 x86_64-apple-macosx15.0; do build "$triple"; done
-  lipo -create -output "$BIN" \
-    "$(swift build -c release --triple arm64-apple-macosx15.0 --show-bin-path)/$PRODUCT" \
-    "$(swift build -c release --triple x86_64-apple-macosx15.0 --show-bin-path)/$PRODUCT"
-  echo "→ universal binary: $(lipo -archs "$BIN")"
-else
-  build
-  BIN="$(swift build -c release --show-bin-path)/$PRODUCT"
-fi
-[[ -x "$BIN" ]] || { echo "build failed: no binary"; exit 1; }
+binary() {   # binary <product>: builds it (universal with --release) and sets BUILT to its path
+  local product=$1
+  if (( RELEASE )); then
+    # Two single-architecture builds joined with lipo: a multi-arch `swift build` needs Xcode.
+    BUILT="$(mktemp -d)/$product"
+    for triple in arm64-apple-macosx15.0 x86_64-apple-macosx15.0; do build "$product" "$triple"; done
+    lipo -create -output "$BUILT" \
+      "$(swift build -c release --triple arm64-apple-macosx15.0 --show-bin-path)/$product" \
+      "$(swift build -c release --triple x86_64-apple-macosx15.0 --show-bin-path)/$product"
+    echo "→ universal binary ($product): $(lipo -archs "$BUILT")"
+  else
+    build "$product"
+    BUILT="$(swift build -c release --show-bin-path)/$product"
+  fi
+  [[ -x "$BUILT" ]] || { echo "build failed: no binary"; exit 1; }
+}
+binary "$PRODUCT"; BIN=$BUILT
+# The shared text reader, for the apps that read text.
+OCR_ID=dev.monarch.OCR
+HAS_OCR=0; [[ "$APP" != displays ]] && HAS_OCR=1
+if (( HAS_OCR )); then binary MonarchOCR; OCR_BIN=$BUILT; fi
 
 # --- signing identity (one time) -------------------------------------------------
 ensure_identity() {
@@ -165,6 +176,39 @@ cat > "$STAGE/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
+# Monarch OCR.app: background only (no Dock icon, no menu), its own bundle id so macOS keeps one
+# compiled text model for both apps (~/Library/Caches/dev.monarch.OCR).
+if (( HAS_OCR )); then
+HELPER="$STAGE/Contents/Helpers/Monarch OCR.app"
+mkdir -p "$HELPER/Contents/MacOS"
+cp "$OCR_BIN" "$HELPER/Contents/MacOS/MonarchOCR"
+strip -x "$HELPER/Contents/MacOS/MonarchOCR"
+cat > "$HELPER/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>$OCR_ID</string>
+  <key>CFBundleName</key><string>Monarch OCR</string>
+  <key>CFBundleExecutable</key><string>MonarchOCR</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$(date +%Y%m%d%H%M)</string>
+  <key>MonarchCommit</key><string>$COMMIT</string>
+  <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>LSBackgroundOnly</key><true/>
+</dict>
+</plist>
+EOF
+fi
+
+# Signs the helper (if any), then the app: an app's signature covers the code inside it, so
+# the inside is signed first. sign_app <codesign options…>
+sign_app() {
+  if (( HAS_OCR )); then codesign "$@" --identifier "$OCR_ID" "$HELPER"; fi
+  codesign "$@" --identifier "$BUNDLE_ID" "$STAGE"
+}
+
 # Launch agent (Monarch only): starts Monarch at login and restarts it after a crash, not
 # after Quit. Registered from the app's menu (Launch at Login) with SMAppService. Monarch Shot
 # and Monarch Displays are plain login items (SMAppService.mainApp).
@@ -193,7 +237,7 @@ if (( RELEASE )); then
   ZIP="$ROOT/dist/$PRODUCT-$VERSION.zip"
   rm -f "$ZIP"
   if [[ -n "${MONARCH_DEVELOPER_ID:-}" ]]; then
-    codesign --force --options runtime --timestamp --sign "$MONARCH_DEVELOPER_ID" --identifier "$BUNDLE_ID" "$STAGE"
+    sign_app --force --options runtime --timestamp --sign "$MONARCH_DEVELOPER_ID"
     echo "→ signed with \"$MONARCH_DEVELOPER_ID\""
     if [[ -n "${MONARCH_NOTARY_PROFILE:-}" ]]; then
       echo "→ notarizing (this takes a few minutes)"
@@ -209,10 +253,10 @@ if (( RELEASE )); then
     HASH=$(security find-identity -p codesigning 2>/dev/null | awk -v id="\"$IDENTITY\"" '$0 ~ id {print $2; exit}')
     if [[ -n "$HASH" ]]; then
       security unlock-keychain -p "$(<"$KEYPASS_FILE")" "$KEYCHAIN"
-      codesign --force --options runtime --sign "$HASH" --identifier "$BUNDLE_ID" "$STAGE"
+      sign_app --force --options runtime --sign "$HASH"
       echo "→ signed with \"$IDENTITY\" (not notarized: users must right-click → Open)"
     else
-      codesign --force --sign - --identifier "$BUNDLE_ID" "$STAGE"
+      sign_app --force --sign -
       echo "→ ad-hoc signed (not notarized: users must right-click → Open)"
     fi
   fi
@@ -230,10 +274,10 @@ ensure_identity || true
 HASH=$(security find-identity -p codesigning 2>/dev/null | awk -v id="\"$IDENTITY\"" '$0 ~ id {print $2; exit}')
 if [[ -n "$HASH" ]]; then
   security unlock-keychain -p "$(<"$KEYPASS_FILE")" "$KEYCHAIN"
-  codesign --force --options runtime --sign "$HASH" --identifier "$BUNDLE_ID" "$STAGE"
+  sign_app --force --options runtime --sign "$HASH"
   echo "→ signed with \"$IDENTITY\" (Accessibility permission survives rebuilds)"
 else
-  codesign --force --sign - --identifier "$BUNDLE_ID" "$STAGE"
+  sign_app --force --sign -
   echo "→ ad-hoc signed: macOS will ask for Accessibility again after each rebuild."
   echo "  To make the permission stick, run once:"
   echo "    security list-keychains -d user -s ~/Library/Keychains/login.keychain-db \"$KEYCHAIN\""
@@ -271,6 +315,8 @@ else
   mv "$STAGE" "$DEST"
 fi
 echo "→ installed $DEST ($(du -sh "$DEST" | cut -f1))"
+# A running text reader has the old code: stop it (between reads), the next read starts the new one.
+if (( HAS_OCR )); then pkill -TERM -x MonarchOCR 2>/dev/null || true; fi
 codesign -dr - "$DEST" 2>&1 | sed -n 's/^designated => /  designated requirement: /p'
 
 if [[ $AGENT_ON == 1 ]] || (( RUN )); then

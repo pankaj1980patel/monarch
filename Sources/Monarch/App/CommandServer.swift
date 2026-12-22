@@ -33,7 +33,7 @@ final class CommandServer: @unchecked Sendable {
                                                  attributes: [.posixPermissions: 0o700])
         chmod(dir, 0o700)
         let path = CommandSocket.path
-        guard let addr = CommandSocket.address(path) else { Log.error(.app, "command socket: path too long"); return }
+        guard let addr = UnixSocket.address(path) else { Log.error(.app, "command socket: path too long"); return }
         if Self.isLive(path) {
             guard attempt < 6 else { Log.error(.app, "command socket: another Monarch answers on it, not taking it"); return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.start(attempt: attempt + 1) }
@@ -43,7 +43,7 @@ final class CommandServer: @unchecked Sendable {
         let s = socket(AF_UNIX, SOCK_STREAM, 0)
         guard s >= 0 else { return }
         let old = umask(0o177)                           // created 600
-        let ok = CommandSocket.withSockaddr(addr) { bind(s, $0, $1) } == 0
+        let ok = UnixSocket.withSockaddr(addr) { bind(s, $0, $1) } == 0
         umask(old)
         guard ok, listen(s, 8) == 0 else {
             Log.error(.app, "command socket: couldn't listen (\(String(cString: strerror(errno))))")
@@ -79,11 +79,11 @@ final class CommandServer: @unchecked Sendable {
 
     /// True if something accepts connections on the socket file.
     private static func isLive(_ path: String) -> Bool {
-        guard FileManager.default.fileExists(atPath: path), let addr = CommandSocket.address(path) else { return false }
+        guard FileManager.default.fileExists(atPath: path), let addr = UnixSocket.address(path) else { return false }
         let s = socket(AF_UNIX, SOCK_STREAM, 0)
         guard s >= 0 else { return false }
         defer { close(s) }
-        return CommandSocket.withSockaddr(addr) { connect(s, $0, $1) } == 0
+        return UnixSocket.withSockaddr(addr) { connect(s, $0, $1) } == 0
     }
 
     private func accept(on listener: Int32) {

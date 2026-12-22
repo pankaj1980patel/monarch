@@ -21,7 +21,15 @@ cask "monarch" do
   uninstall quit:      "dev.monarch.Monarch",
             launchctl: "dev.monarch.Monarch.agent"
 
-  zap trash: "~/Library/Application Support/Monarch"
+  # The OCR helper's files are shared with Monarch Shot; it makes them again when needed.
+  zap trash: [
+    "~/Library/Application Support/Monarch",
+    "~/Library/Application Support/Monarch OCR",
+    "~/Library/Caches/dev.monarch.Monarch",
+    "~/Library/Caches/dev.monarch.OCR",
+    "~/Library/Logs/Monarch",
+    "~/Library/Logs/Monarch OCR",
+  ]
 
   caveats <<~EOS
     Monarch isn't notarized yet. If macOS refuses to open it, run:

@@ -1,6 +1,7 @@
 import AppKit
 import ServiceManagement
 import MonarchKit
+import OCRKit
 import ShotKit
 
 /// The launch agent that starts Monarch at login and restarts it if it crashes

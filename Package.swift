@@ -14,6 +14,8 @@ let package = Package(
         // The same screenshot and brightness features as apps of their own.
         .executable(name: "MonarchShot", targets: ["MonarchShot"]),
         .executable(name: "MonarchDisplays", targets: ["MonarchDisplays"]),
+        // The text reader Monarch and Monarch Shot share (Monarch OCR.app inside each of them).
+        .executable(name: "MonarchOCR", targets: ["MonarchOCR"]),
     ],
     targets: [
         // Pure logic: geometry, layouts, undo history, config, stats. No AppKit, fully testable.
@@ -25,14 +27,16 @@ let package = Package(
             swiftSettings: release,
             linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("Carbon"), .linkedFramework("ServiceManagement")]
         ),
+        // Reading text with Vision: the engine, the shared worker and its socket protocol.
+        .target(name: "OCRKit", dependencies: ["MonarchKit"], swiftSettings: release),
         // Screenshots: capture, annotate, copy/save, pin, OCR, scrolling capture.
-        .target(name: "ShotKit", dependencies: ["MonarchCore", "MonarchKit"], swiftSettings: release),
+        .target(name: "ShotKit", dependencies: ["MonarchCore", "MonarchKit", "OCRKit"], swiftSettings: release),
         // Display brightness: macOS, DDC and software dimming, Auto Brightness, the Touch Bar.
         .target(name: "DisplaysKit", dependencies: ["MonarchCore", "MonarchKit"], swiftSettings: release),
         // The window manager app: Accessibility, workspaces, gestures, UI.
         .executableTarget(
             name: "Monarch",
-            dependencies: ["MonarchCore", "MonarchKit", "ShotKit", "DisplaysKit"],
+            dependencies: ["MonarchCore", "MonarchKit", "OCRKit", "ShotKit", "DisplaysKit"],
             swiftSettings: release,
             linkerSettings: [
                 .linkedFramework("AppKit"),
@@ -44,7 +48,7 @@ let package = Package(
         // Monarch Shot: the screenshot tool on its own (menu bar app, Screen Recording only).
         .executableTarget(
             name: "MonarchShot",
-            dependencies: ["MonarchCore", "MonarchKit", "ShotKit"],
+            dependencies: ["MonarchCore", "MonarchKit", "OCRKit", "ShotKit"],
             swiftSettings: release,
             linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("ServiceManagement")]
         ),
@@ -55,9 +59,12 @@ let package = Package(
             swiftSettings: release,
             linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("ServiceManagement")]
         ),
+        // Monarch OCR: one background process per user that reads text for Monarch and Monarch
+        // Shot, so macOS compiles and keeps its text model once, not once per app.
+        .executableTarget(name: "MonarchOCR", dependencies: ["OCRKit"], swiftSettings: release),
         // Unit checks. A plain executable: the Command Line Tools' Swift Testing can't load tests
         // from this compiler and XCTest needs Xcode. Run: swift run MonarchChecks
-        .executableTarget(name: "MonarchChecks", dependencies: ["MonarchCore", "ShotKit", "DisplaysKit"],
+        .executableTarget(name: "MonarchChecks", dependencies: ["MonarchCore", "OCRKit", "ShotKit", "DisplaysKit"],
                           path: "Tests/MonarchChecks"),
     ]
 )

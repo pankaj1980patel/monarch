@@ -79,6 +79,26 @@
       "target": "MonarchDisplays",
       "configuration": "release",
       "preLaunchTask": "swift: Build Release MonarchDisplays"
+    },
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:monarch}",
+      "name": "Debug MonarchOCR",
+      "target": "MonarchOCR",
+      "configuration": "debug",
+      "preLaunchTask": "swift: Build Debug MonarchOCR"
+    },
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:monarch}",
+      "name": "Release MonarchOCR",
+      "target": "MonarchOCR",
+      "configuration": "release",
+      "preLaunchTask": "swift: Build Release MonarchOCR"
     }
   ]
 }

@@ -1,10 +1,8 @@
 import CoreGraphics
 import Foundation
-import MonarchCore
 import Vision
-import MonarchKit
 
-/// The Vision side of OCR, run only in the child process (see `TextRecognitionChild`).
+/// The Vision side of OCR, run only in a child process or the shared worker, never in an app.
 enum VisionTextEngine {
     private struct Pass {
         let name: String
@@ -16,8 +14,9 @@ enum VisionTextEngine {
     /// model only. `.olderOrFast`: revision 2, then the fast model, which reads far worse, as a
     /// last resort. A revision-2 read that fails (it can, right after macOS prepared the model)
     /// fails again at once in the same process, so Monarch retries in a new child rather than
-    /// here. Each failed pass is noted in the reply for Monarch's log. The parent kills a child
-    /// that takes too long, so nothing here waits on a deadline.
+    /// here (the worker exits after a failed read for the same reason). Each failed pass is
+    /// noted in the reply for the app's log. The app gives up on a read that takes too long,
+    /// so nothing here waits on a deadline.
     static func recognize(_ source: CGImage, model: TextRecognitionChild.Model) -> TextRecognitionChild.Reply {
         let image = upscaledIfSmall(source)
         var reply = TextRecognitionChild.Reply()
@@ -27,6 +26,7 @@ enum VisionTextEngine {
         case .newest: [Pass(name: "newest", level: .accurate, revision: nil)]
         case .older: [revision2]
         case .olderOrFast: [revision2, Pass(name: "fast", level: .fast, revision: nil)]
+        case .fast: [Pass(name: "fast", level: .fast, revision: nil)]
         }
         for pass in passes {
             let start = Date()

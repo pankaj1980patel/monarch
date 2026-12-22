@@ -57,7 +57,7 @@ struct QuitRestoreTests {
         let script = try source("scripts/build-app.sh")
         // Monarch is quit with SIGUSR1 (Monarch Shot and Monarch Displays with SIGTERM: they
         // have no parked windows to keep), and the script waits until the old copy has exited.
-        let kills = script.split(separator: "\n").filter { $0.contains("pkill") }
+        let kills = script.split(separator: "\n").filter { $0.contains("pkill") && $0.contains("$PRODUCT") }
         expect(kills.count == 1 && kills[0].contains("pkill -$signal"))
         expect(script.contains("signal=TERM; [[ \"$APP\" == monarch ]] && signal=USR1"))
         expect(script.contains("pgrep -x \"$PRODUCT\" >/dev/null || break"))
