@@ -4,6 +4,12 @@ All notable changes to Monarch are listed here. Versions follow [semantic versio
 
 ## [Unreleased]
 
+### Added
+- Monarch Shot: a Keyboard Shortcuts window in its menu to change, clear or reset each screenshot key.
+
+### Changed
+- Settings window: each group (Focus, Workspaces, Windows, General) sits in its own box, and the gap sliders and terminal field line up in one label column.
+
 ## [0.1.1] - 2026-12-22
 
 ### Added

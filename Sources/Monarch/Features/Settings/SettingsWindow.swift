@@ -63,12 +63,11 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     // MARK: Build
 
     private func build() -> NSWindow {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 420),
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: Self.width + 2 * Self.margin, height: 480),
                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
         w.title = "Monarch Settings"
         w.isReleasedWhenClosed = false                // closing hides it; the app keeps running
         w.delegate = self
-        w.center()
 
         for (b, key) in [(cross, "crossScreenFocus"), (hover, "sameAppHover"), (follow, "followOnSend"), (drag, "dragToSnap")] {
             b.identifier = NSUserInterfaceItemIdentifier(key)
@@ -84,65 +83,118 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSTextFieldDelegate {
             s.isContinuous = false                    // one write when the slider is let go
             s.numberOfTickMarks = 0
             s.target = self; s.action = #selector(gapChanged(_:))
-            s.widthAnchor.constraint(equalToConstant: 200).isActive = true
+        }
+        for l in [outerLabel, innerLabel] {
+            l.alignment = .right; l.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+            l.widthAnchor.constraint(equalToConstant: 48).isActive = true
         }
         terminal.placeholderString = AppConfiguration.defaultTerminalApp
         terminal.delegate = self
         terminal.target = self; terminal.action = #selector(terminalChanged)
-        terminal.widthAnchor.constraint(equalToConstant: 240).isActive = true
-        summary.font = .systemFont(ofSize: 11); summary.textColor = .secondaryLabelColor
-        notice.font = .systemFont(ofSize: 11); notice.textColor = .systemRed
+        for t in [summary, notice] {
+            t.font = .systemFont(ofSize: 11); t.preferredMaxLayoutWidth = Self.width
+        }
+        summary.textColor = .secondaryLabelColor
+        notice.textColor = .systemRed
         notice.isHidden = true
         controls = [cross, hover, follow, drag, openCurrent, openOrigin, outer, inner, terminal]
 
-        func row(_ label: String, _ slider: NSSlider, _ value: NSTextField) -> NSStackView {
-            let l = NSTextField(labelWithString: label); l.widthAnchor.constraint(equalToConstant: 130).isActive = true
-            value.widthAnchor.constraint(equalToConstant: 50).isActive = true
-            let s = NSStackView(views: [l, slider, value]); s.spacing = 8
-            return s
-        }
-        let termRow = NSStackView(views: [NSTextField(labelWithString: "Terminal app (bundle id)"), terminal]); termRow.spacing = 8
-        let minLabel = NSTextField(labelWithString: "A minimized window picked in the overview (click or ↩):")
+        let minLabel = NSTextField(labelWithString: "Picking a minimized window in the overview (click or ↩):")
         let minGroup = NSStackView(views: [openCurrent, openOrigin])
         minGroup.orientation = .vertical; minGroup.alignment = .leading; minGroup.spacing = 4
         minGroup.edgeInsets = NSEdgeInsets(top: 0, left: 18, bottom: 0, right: 0)
+        let minimized = NSStackView(views: [minLabel, minGroup])
+        minimized.orientation = .vertical; minimized.alignment = .leading; minimized.spacing = 6
+
+        let gaps = grid([[label("Outer gap"), outer, outerLabel], [label("Inner gap"), inner, innerLabel]])
+        let terminalRow = grid([[label("Terminal app"), terminal]])
+
         let keys = NSButton(title: "Edit Shortcuts…", target: self, action: #selector(editShortcuts))
         let edit = NSButton(title: "Edit config.jsonc…", target: self, action: #selector(editConfig))
         let reload = NSButton(title: "Reload", target: self, action: #selector(reloadConfig))
-        let buttons = NSStackView(views: [keys, edit, reload]); buttons.spacing = 8
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let buttons = NSStackView(views: [keys, edit, spacer, reload]); buttons.spacing = 8
 
         let stack = NSStackView(views: [
-            heading("Focus"), cross, hover,
-            heading("Workspaces"), follow, minLabel, minGroup,
-            heading("Windows"), drag, row("Outer gap", outer, outerLabel), row("Inner gap", inner, innerLabel),
-            heading("General"), login, termRow,
+            section("Focus", [cross, hover]),
+            section("Workspaces", [follow, minimized]),
+            section("Windows", [drag, gaps]),
+            section("General", [login, terminalRow]),
             summary, notice, buttons,
         ])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 8
-        stack.setCustomSpacing(16, after: hover); stack.setCustomSpacing(16, after: minGroup)
-        stack.setCustomSpacing(16, after: innerLabel.superview ?? inner); stack.setCustomSpacing(14, after: termRow)
+        stack.spacing = 14
+        stack.setCustomSpacing(18, after: stack.arrangedSubviews[3])
         stack.translatesAutoresizingMaskIntoConstraints = false
         let content = NSView()
         content.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 22),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -22),
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: Self.margin),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Self.margin),
             stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 18),
             stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18),
-            summary.widthAnchor.constraint(lessThanOrEqualToConstant: 410), notice.widthAnchor.constraint(lessThanOrEqualToConstant: 410),
+            stack.widthAnchor.constraint(equalToConstant: Self.width),
         ])
+        // Every block, the notes and the button row take the full width, so the boxes line up.
+        for v in stack.arrangedSubviews { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
         w.contentView = content
         w.setContentSize(content.fittingSize)
+        w.center()
         window = w
         return w
     }
 
-    private func heading(_ text: String) -> NSTextField {
-        let t = NSTextField(labelWithString: text)
-        t.font = .systemFont(ofSize: 11, weight: .semibold); t.textColor = .secondaryLabelColor
-        return t
+    private static let width: CGFloat = 440
+    private static let margin: CGFloat = 20
+    /// The label column of the rows inside a block, so the gap sliders and the terminal field line up.
+    private static let labelWidth: CGFloat = 92
+
+    /// A titled block: a small heading over a rounded box holding the rows.
+    private func section(_ title: String, _ rows: [NSView]) -> NSView {
+        let heading = NSTextField(labelWithString: title)
+        heading.font = .systemFont(ofSize: 11, weight: .semibold); heading.textColor = .secondaryLabelColor
+
+        let inside = NSStackView(views: rows)
+        inside.orientation = .vertical; inside.alignment = .leading; inside.spacing = 10
+        inside.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14)
+        for r in rows where r is NSGridView {
+            r.widthAnchor.constraint(equalTo: inside.widthAnchor, constant: -28).isActive = true
+        }
+        let box = SettingsCard()
+        inside.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(inside)
+        NSLayoutConstraint.activate([
+            inside.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+            inside.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+            inside.topAnchor.constraint(equalTo: box.topAnchor),
+            inside.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+        ])
+
+        let s = NSStackView(views: [heading, box])
+        s.orientation = .vertical; s.alignment = .leading; s.spacing = 6
+        heading.leadingAnchor.constraint(equalTo: s.leadingAnchor, constant: 4).isActive = true
+        box.widthAnchor.constraint(equalTo: s.widthAnchor).isActive = true
+        return s
+    }
+
+    private func label(_ text: String) -> NSTextField {
+        let l = NSTextField(labelWithString: text)
+        l.alignment = .left
+        return l
+    }
+
+    /// Label/control rows: the first column is fixed, the second stretches.
+    private func grid(_ rows: [[NSView]]) -> NSGridView {
+        let g = NSGridView(views: rows)
+        g.rowSpacing = 8; g.columnSpacing = 10
+        g.rowAlignment = .firstBaseline
+        g.column(at: 0).width = Self.labelWidth
+        g.column(at: 0).xPlacement = .leading
+        g.column(at: 1).xPlacement = .fill
+        if g.numberOfColumns > 2 { g.column(at: 2).xPlacement = .trailing }
+        return g
     }
 
     // MARK: Reading
@@ -240,5 +292,21 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         let problem = host?.settingsReload()
         refresh()
         if let problem { show(notice: problem) }
+    }
+}
+
+/// The rounded, lightly filled box behind each block of settings; redrawn when light/dark changes.
+private final class SettingsCard: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        layer?.borderWidth = 1
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        layer?.backgroundColor = NSColor.quaternarySystemFill.cgColor
+        layer?.borderColor = NSColor.separatorColor.cgColor
     }
 }

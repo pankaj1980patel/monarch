@@ -155,12 +155,7 @@ final class ShortcutsWindow: NSObject, NSWindowDelegate {
     /// True when the event was used (and must not reach the window).
     private func recorded(_ e: NSEvent) -> Bool {
         guard let a = recording else { return false }
-        let f = e.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        var mods: UInt32 = 0
-        if f.contains(.control) { mods |= Shortcut.control }
-        if f.contains(.option) { mods |= Shortcut.option }
-        if f.contains(.shift) { mods |= Shortcut.shift }
-        if f.contains(.command) { mods |= Shortcut.cmd }
+        let mods = Shortcut.modifiers(of: e)
         let code = UInt32(e.keyCode)
         if mods == 0 && code == 53 { stopRecording(); return true }                        // Esc: cancel
         if mods == 0 && (code == 51 || code == 117) { save(a, ""); return true }          // ⌫: no key

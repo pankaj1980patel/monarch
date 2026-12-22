@@ -7,8 +7,8 @@ import ShotKit
 /// Recording only (plus Accessibility for a scrolling capture's ⌘↩ and Auto-scroll).
 ///
 /// Settings live in its UserDefaults (dev.monarch.Shot), set from the menu. Shortcuts default
-/// to Monarch's (⌘⇧ X, ⌘⇧ 1) and can be changed with
-/// `defaults write dev.monarch.Shot shortcuts -dict screenshot.region "cmd+shift+x"`.
+/// to Monarch's (⌘⇧ X, ⌘⇧ 1) and are changed in Keyboard Shortcuts… (saved in the `shortcuts`
+/// default: action → key text, "" for no key).
 ///
 /// While Monarch runs it has the same tool built in (in its menu) and owns the keys: Monarch
 /// Shot lets go of them and leaves the menu bar, and comes back when Monarch quits.
@@ -20,6 +20,12 @@ final class ShotApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let displays = DisplayManager()
     private var statusItem: NSStatusItem?
     private var monarchWatch: NSKeyValueObservation?
+    private lazy var shortcutsWindow = ShotShortcutsWindow(host: .init(
+        modes: Self.modes,
+        key: { [unowned self] in key(for: $0) },
+        isDefault: { [unowned self] in customKeys[$0.rawValue] == nil },
+        save: { [unowned self] in saveKey($0, $1) },
+        pause: { [unowned self] paused in paused ? hotkeys.suspend() : applyKeys() }))
     private lazy var shots = ScreenshotController.standard(settings: settings, notice: { [unowned self] in toast.show($0, seconds: 1.6) })
 
     private static let modes: [(Action, String)] = [
@@ -48,13 +54,33 @@ final class ShotApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                            copyOnSelect: defaults.bool(forKey: Key.copyOnSelect))
     }
 
-    /// Each capture mode with its shortcut: the `shortcuts` default, else Monarch's default key.
+    /// Keys picked in Keyboard Shortcuts…: action → key text ("" for no key).
+    private var customKeys: [String: String] {
+        defaults.dictionary(forKey: Key.shortcuts) as? [String: String] ?? [:]
+    }
+
+    /// A mode's key: the one picked, else Monarch's default; nil for none.
+    private func key(for a: Action) -> Shortcut? {
+        Shortcut(customKeys[a.rawValue] ?? a.defaultShortcut)
+    }
+
+    /// Each capture mode with its shortcut.
     private var bindings: [(Action, Shortcut)] {
-        let custom = defaults.dictionary(forKey: Key.shortcuts) as? [String: String] ?? [:]
-        return Self.modes.compactMap { a, _ in
-            let text = custom[a.rawValue] ?? a.defaultShortcut
-            return Shortcut(text).map { (a, $0) }
+        Self.modes.compactMap { a, _ in key(for: a).map { (a, $0) } }
+    }
+
+    /// Saves a mode's key (text, "" for none, nil for the default) and registers the keys again.
+    /// Answers why the new key won't work, or nil.
+    private func saveKey(_ a: Action, _ text: String?) -> String? {
+        var keys = customKeys
+        keys[a.rawValue] = text
+        defaults.set(keys, forKey: Key.shortcuts)
+        Log.info(.hotkeys, "\(a.rawValue) → \(text.map { $0.isEmpty ? "no key" : $0 } ?? "default")")
+        applyKeys()
+        if let r = hotkeys.registrations[a], !r.ok {
+            return "Another app is using \(r.shortcut.description), so it won't work until that app lets go of it. Pick another key, or quit that app."
         }
+        return nil
     }
 
     // MARK: Lifecycle
@@ -127,6 +153,7 @@ final class ShotApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(item("Allow Screen Recording…", #selector(allowScreenRecording)))
         }
         menu.addItem(.separator())
+        menu.addItem(item("Keyboard Shortcuts…", #selector(showShortcuts)))
         menu.addItem(settingsItem())
         menu.addItem(login.menuItem())
         menu.addItem(.separator())
@@ -168,6 +195,8 @@ final class ShotApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func closePins() { shots.closeAllPins() }
+
+    @objc private func showShortcuts() { shortcutsWindow.show() }
 
     @objc private func openFolder() {
         try? FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
