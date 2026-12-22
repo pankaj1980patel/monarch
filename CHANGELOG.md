@@ -4,6 +4,8 @@ All notable changes to Monarch are listed here. Versions follow [semantic versio
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-22
+
 ### Added
 - Monarch Shot: a Keyboard Shortcuts window in its menu to change, clear or reset each screenshot key.
 
@@ -99,6 +101,7 @@ First release.
 - Trackpad gestures: four-finger workspace switching, three-finger overview and App Exposé, resting thumb rejection, scroll blocking during swipes.
 - Shortcut sheet, gesture status, `config.json` checked before it's applied, Launch at Login with crash restart.
 
-[Unreleased]: https://github.com/pankaj1980patel/monarch/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/pankaj1980patel/monarch/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/pankaj1980patel/monarch/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/pankaj1980patel/monarch/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/pankaj1980patel/monarch/releases/tag/v0.1.0
