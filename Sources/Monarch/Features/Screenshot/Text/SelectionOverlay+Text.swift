@@ -15,6 +15,13 @@ extension SelectionOverlayView {
         liveText = v
         liveStatus = "Reading text…"
         refresh()
+        // After an update, or once macOS has dropped its copy of the text model, the first read
+        // waits while macOS prepares the model again: up to half a minute on a busy Mac.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self, weak v] in
+            guard let self, let v, self.liveText === v, !v.hasText else { return }
+            self.liveStatus = "Reading text… macOS is preparing its text model (up to 30 s, once)"
+            self.refresh()
+        }
     }
 
     func showLiveText(_ result: ShotText) {

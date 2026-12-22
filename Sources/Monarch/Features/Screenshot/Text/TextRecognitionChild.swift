@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 import MonarchCore
 
-/// OCR in a short-lived child process: `Monarch --recognize-text --model newest|older`.
+/// OCR in a short-lived child process: `Monarch --recognize-text --model newest|older|olderOrFast`.
 ///
 /// Vision keeps its text models loaded in the process that used them: one recognition left
 /// Monarch 60–80 MB bigger for good. Run in a child, that memory goes back to macOS the moment
@@ -18,9 +18,13 @@ enum TextRecognitionChild {
         /// The model that read it, for the log ("newest", "revision 2", "fast").
         var model = ""
         var error: String?
+        /// Passes that failed before the one that answered, for the log.
+        var notes: [String] = []
+        /// How long the pass that answered took.
+        var seconds: Double = 0
     }
 
-    enum Model: String, Sendable { case newest, older }
+    enum Model: String, Sendable { case newest, older, olderOrFast }
 
     static let flag = "--recognize-text"
     private static let modelFlag = "--model"

@@ -11,7 +11,7 @@ final class ShotTextRecognizer: TextRecognizing {
     private var jobs: [Kind: TextRecognitionJob] = [:]
 
     func recognizeAndCopy(_ image: CGImage, notice: @escaping (String) -> Void) {
-        recognize(image, kind: .copy) { outcome in
+        let job = recognize(image, kind: .copy) { outcome in
             switch outcome {
             case .code(let payload):
                 Self.copy(payload)
@@ -29,6 +29,13 @@ final class ShotTextRecognizer: TextRecognizing {
                 Log.info(.app, "Screenshot text: nothing found")
             }
         }
+        // A slow read (macOS preparing its text model) shouldn't look like nothing happened.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.jobs[.copy] === job else { return }
+                notice("Still reading the text: macOS is preparing its text model (up to 30 s, once)")
+            }
+        }
     }
 
     func readInPlace(_ image: CGImage, done: @escaping @MainActor (ShotText) -> Void) {
@@ -41,7 +48,8 @@ final class ShotTextRecognizer: TextRecognizing {
     }
 
     /// `done` runs on the main actor, and not at all when cancelled or superseded.
-    private func recognize(_ image: CGImage, kind: Kind, done: @escaping @MainActor (ShotText) -> Void) {
+    @discardableResult
+    private func recognize(_ image: CGImage, kind: Kind, done: @escaping @MainActor (ShotText) -> Void) -> TextRecognitionJob {
         jobs[kind]?.cancel()
         let job = TextRecognitionJob()
         jobs[kind] = job
@@ -58,6 +66,7 @@ final class ShotTextRecognizer: TextRecognizing {
                 }
             }
         }
+        return job
     }
 
     private static func copy(_ s: String) {

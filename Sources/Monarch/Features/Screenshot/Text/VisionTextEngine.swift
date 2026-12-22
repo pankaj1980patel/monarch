@@ -5,33 +5,51 @@ import Vision
 
 /// The Vision side of OCR, run only in the child process (see `TextRecognitionChild`).
 enum VisionTextEngine {
+    private struct Pass {
+        let name: String
+        let level: VNRequestTextRecognitionLevel
+        let revision: Int?
+    }
+
     /// `.newest`: the newest accurate model (any language). `.older`: revision 2 of the accurate
-    /// model, then the fast one if that fails. The parent kills a child that takes too long, so
-    /// nothing here waits on a deadline.
+    /// model only. `.olderOrFast`: revision 2, then the fast model, which reads far worse, as a
+    /// last resort. A revision-2 read that fails (it can, right after macOS prepared the model)
+    /// fails again at once in the same process, so Monarch retries in a new child rather than
+    /// here. Each failed pass is noted in the reply for Monarch's log. The parent kills a child
+    /// that takes too long, so nothing here waits on a deadline.
     static func recognize(_ source: CGImage, model: TextRecognitionChild.Model) -> TextRecognitionChild.Reply {
         let image = upscaledIfSmall(source)
         var reply = TextRecognitionChild.Reply()
-        let passes: [(String, VNRequestTextRecognitionLevel, Int?)] = model == .newest
-            ? [("newest", .accurate, nil)]
-            : [("revision 2", .accurate, 2), ("fast", .fast, nil)]      // 2: VNRecognizeTextRequestRevision2 (the constant is deprecated, the model is not)
-        for (name, level, revision) in passes {
-            switch perform(image, level: level, revision: revision) {
+        // 2: VNRecognizeTextRequestRevision2 (the constant is deprecated, the model is not).
+        let revision2 = Pass(name: "revision 2", level: .accurate, revision: 2)
+        let passes: [Pass] = switch model {
+        case .newest: [Pass(name: "newest", level: .accurate, revision: nil)]
+        case .older: [revision2]
+        case .olderOrFast: [revision2, Pass(name: "fast", level: .fast, revision: nil)]
+        }
+        for pass in passes {
+            let start = Date()
+            let result = perform(image, pass)
+            let took = String(format: "%.1f s", Date().timeIntervalSince(start))
+            switch result {
             case .success(let (items, payloads)):
-                reply.items = items; reply.payloads = payloads; reply.model = name; reply.error = nil
+                reply.items = items; reply.payloads = payloads; reply.model = pass.name; reply.error = nil
+                reply.seconds = Date().timeIntervalSince(start)
                 return reply
             case .failure(let e):
-                reply.error = "\(name): \(e.localizedDescription)"
+                reply.error = "\(pass.name): \(e.localizedDescription)"
+                reply.notes.append("\(pass.name) failed after \(took): \(e.localizedDescription)")
             }
         }
         return reply
     }
 
-    private static func perform(_ image: CGImage, level: VNRequestTextRecognitionLevel, revision: Int?) -> Result<([RecognizedItem], [String]), Error> {
+    private static func perform(_ image: CGImage, _ pass: Pass) -> Result<([RecognizedItem], [String]), Error> {
         let text = VNRecognizeTextRequest()
-        text.recognitionLevel = level
+        text.recognitionLevel = pass.level
         text.usesLanguageCorrection = true
-        if let revision { text.revision = revision }
-        else if level == .accurate { text.automaticallyDetectsLanguage = true }
+        if let revision = pass.revision { text.revision = revision }
+        else if pass.level == .accurate { text.automaticallyDetectsLanguage = true }
         let codes = VNDetectBarcodesRequest()
         do { try VNImageRequestHandler(cgImage: image, options: [:]).perform([text, codes]) }
         catch { return .failure(error) }

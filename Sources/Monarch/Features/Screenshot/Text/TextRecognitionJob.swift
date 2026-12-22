@@ -34,8 +34,14 @@ final class TextRecognitionJob: @unchecked Sendable {        // `child` and `can
         DispatchQueue.global(qos: .utility).async {
             let start = Date()
             let job = TextRecognitionJob()
-            guard let pixels = TextRecognitionChild.pixels(of: image),
-                  job.runChild(.older, pixels: pixels, timeout: 300) != nil else { return }
+            guard let pixels = TextRecognitionChild.pixels(of: image) else { return }
+            // A failed read is tried once more in a new child, as in `run`.
+            var reply = job.runChild(.older, pixels: pixels, timeout: 300)
+            if reply?.error != nil || reply == nil { reply = job.runChild(.older, pixels: pixels, timeout: 300) }
+            guard let reply, reply.error == nil else {
+                Log.error(.app, "Screenshot text: couldn't prepare the text model: \(reply?.notes.joined(separator: "; ") ?? "no answer")")
+                return
+            }
             UserDefaults.standard.set(stamp, forKey: key)
             Log.info(.app, "Screenshot text: model ready (\(Int(Date().timeIntervalSince(start) * 1000)) ms)")
         }
@@ -81,16 +87,22 @@ final class TextRecognitionJob: @unchecked Sendable {        // `child` and `can
             if gaveUp { Log.error(.app, "Screenshot text: the newest text model doesn't work on this Mac: using the older one from now on") }
             if !worked { reply = nil }
         }
-        if reply == nil {
-            reply = runChild(.older, pixels: pixels, timeout: Self.olderTimeout)
+        // A failed revision-2 read is tried once more in a new child (the failed one's Vision
+        // state stays broken); only that second child may fall back to the fast model.
+        for model in [TextRecognitionChild.Model.older, .olderOrFast] where reply == nil || reply?.error != nil {
+            if let r = reply { for note in r.notes { Log.error(.app, "Screenshot text: \(note)") } }
+            reply = runChild(model, pixels: pixels, timeout: Self.olderTimeout)
             if isCancelled { return nil }
         }
         guard let reply else { return .failed }
+        for note in reply.notes { Log.error(.app, "Screenshot text: \(note)") }
         if let e = reply.error {
             Log.error(.app, "Screenshot text: recognition failed: \(e)")
             return .failed
         }
-        if reply.model == "fast" { Log.info(.app, "Screenshot text: read with the fast model (the accurate ones failed)") }
+        if reply.model == "fast" || reply.seconds > 3 {
+            Log.info(.app, "Screenshot text: read with \(reply.model) in \(String(format: "%.1f", reply.seconds)) s")
+        }
 
         let letters = reply.items.reduce(0) { $0 + $1.text.filter { !$0.isWhitespace }.count }
         if TextLayout.shouldUsePayload(textCharacters: letters, payloads: reply.payloads.count) {
@@ -113,13 +125,19 @@ final class TextRecognitionJob: @unchecked Sendable {        // `child` and `can
         p.standardError = FileHandle.nullDevice
         // A child that dies early must not take Monarch down with SIGPIPE on the write.
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        // One child at a time: two preparing the model at once is what leaves one of them
+        // failing. A read made during the warm-up waits for it (and then is quick).
+        while Self.oneAtATime.wait(timeout: .now() + 0.1) == .timedOut {
+            if isCancelled { return nil }
+        }
         let started = lock.withLock { () -> Bool in
             guard !cancelled else { return false }
             do { try p.run() } catch { return false }
             child = p
             return true
         }
-        guard started else { return nil }
+        guard started else { Self.oneAtATime.signal(); return nil }
+        defer { Self.oneAtATime.signal() }
 
         // Write and read at once: the pipe holds only kilobytes and the picture is megabytes.
         let writer = input.fileHandleForWriting
@@ -145,6 +163,8 @@ final class TextRecognitionJob: @unchecked Sendable {        // `child` and `can
     }
 
     // MARK: Model policy
+
+    private static let oneAtATime = DispatchSemaphore(value: 1)
 
     private static let policyKey = "screenshot.ocr.newestModel"
     private static let policy = Mutex<OCRModelPolicy>(loadPolicy())
