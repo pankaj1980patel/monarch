@@ -140,6 +140,15 @@ public enum Action: String, CaseIterable, Sendable, Codable {
     case scratchpadSet = "scratchpad.set"
     public var isScratchpadAction: Bool { rawValue.hasPrefix("scratchpad.") }
 
+    // Screenshots
+    case screenshotRegion = "screenshot.region"     // select (or click a window), annotate, copy / save
+    case screenshotWindow = "screenshot.window"     // click a window: just that window
+    case screenshotScreen = "screenshot.screen"     // the screen under the mouse, straight to the clipboard
+    case screenshotText = "screenshot.text"         // select: its text (or QR code) to the clipboard
+    case screenshotScroll = "screenshot.scroll"     // select, then scroll: one tall picture
+    case screenshotPin = "screenshot.pin"           // select: it floats above every window
+    public var isScreenshotAction: Bool { rawValue.hasPrefix("screenshot.") }
+
     // Helpers
     case showHelp = "help.show"                  // the shortcut sheet
     case reloadConfig = "config.reload"
@@ -234,6 +243,10 @@ public enum Action: String, CaseIterable, Sendable, Codable {
         case .swapSouth: "ctrl+alt+shift+."
         case .scratchpadToggle: "alt+`"
         case .scratchpadSet: "alt+shift+`"
+        // ⌘⇧ 3 / 4 / 5 stay macOS's own. ⌘⇧ X is the key macshot uses; ⌘⇧ 1 is free.
+        case .screenshotRegion: "cmd+shift+x"
+        case .screenshotText: "cmd+shift+1"
+        case .screenshotWindow, .screenshotScreen, .screenshotScroll, .screenshotPin: ""
         case .showHelp: "alt+shift+/"
         case .reloadConfig: "ctrl+alt+shift+r"
         case .gestureStatus: "ctrl+alt+shift+g"

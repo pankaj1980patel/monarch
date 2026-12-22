@@ -25,6 +25,7 @@ If you're looking for an alternative to Rectangle, Magnet, Amethyst, yabai, Aero
 | **Auto focus** | Move the mouse to another display and the window you last used there gets focus. Optional: hovering over a window of the same app focuses it. |
 | **Directional focus** | Focus the window to the left, right, above or below. |
 | **Multi-monitor** | Send windows between displays, jump to the other display, and fill a screen without macOS full screen, so the other display stays usable. |
+| **Screenshots** | ⌘⇧ X: select a region or click a window, annotate, then copy, save or pin it. Also copy text from the screen (OCR, QR codes), scrolling captures, and shots pinned above every window. |
 | **Display brightness** | A slider per connected display in the menu bar menu, and **Auto Brightness** that makes every display follow the Mac's own auto brightness. |
 | **Trackpad gestures** | Swipe with four fingers to change workspace. Swipe up with three for the overview, down with three for App Exposé. A resting thumb or palm is ignored. |
 | **Plain-text config** | One JSON file. Every shortcut can be changed or turned off. The file is checked before it's applied, so a typo never breaks your setup. |
@@ -191,6 +192,20 @@ Windows on no card are listed in a panel along the bottom: minimized windows (wi
 | ⌥ ? (⌥⇧ /) | Show the shortcut sheet |
 | ⌃⌥⇧ R | Reload `config.jsonc` |
 | ⌃⌥⇧ G | Show gesture status and recent swipes |
+
+### Screenshots
+
+| Shortcut | Action |
+|---|---|
+| ⌘⇧ X | Capture a region or window: drag to select, or click the highlighted window (Space: windows only, ↩ with nothing selected: the whole screen) |
+| ⌘⇧ 1 | Copy the text in a region (or a QR code's contents) |
+| menu: Screenshot | Capture a window, the screen, a scrolling capture, or pin a region |
+
+While selecting, a magnifier shows the pixels and color under the cursor. After selecting, drag the handles to resize, arrows nudge (⇧: 10 pt), and the toolbar under the selection has the annotation tools: arrow (A), rectangle (R), highlight (H), ellipse (O), line (L), pen (P), text (T), numbered steps (N), pixelate (X) and blur (B), with colors and sizes; ⌘Z undoes. ↩ or ⌘C copies, ⌘S saves to `screenshotFolder` (~/Pictures/Screenshots), ⌘P pins it above every window, ⌘T copies all its text, ⌘⇧T lights up its text right on the shot so you can drag over just the part you want and ⌘C it (Live Text style; ⌘C with nothing selected copies all of it), Esc cancels. A thumbnail appears in the corner: click it to open the shot, drag it into an app.
+
+Pinned shots float above every window: drag to move, scroll to zoom, ⌥-scroll for opacity, double-click or Esc to close, right-click for more. A scrolling capture follows the region while you scroll it (or press Auto-scroll), then ↩ makes one tall picture.
+
+It's built for speed: the overlay is ready before you press the key and appears at once, the frozen picture of the screen lands a moment later, and copying puts the image on the clipboard without encoding it until an app pastes. Nothing runs between captures. Needs Screen Recording permission (the Screenshot menu has "Allow Screen Recording…" until it's given).
 
 ### Display brightness
 

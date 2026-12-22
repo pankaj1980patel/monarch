@@ -45,6 +45,12 @@ public enum ShortcutCatalog {
             (.switcherNext, "Next window"), (.switcherPrevious, "Previous window"),
             (.switcherWorkspaceNext, "Next window, this workspace"), (.switcherWorkspacePrevious, "Previous window, this workspace"),
         ]),
+        group("Screenshots", [
+            (.screenshotRegion, "Capture a region or window (annotate, copy, save)"),
+            (.screenshotWindow, "Capture a window"), (.screenshotScreen, "Capture the screen to the clipboard"),
+            (.screenshotText, "Copy text from the screen (OCR, QR codes)"),
+            (.screenshotScroll, "Scrolling capture"), (.screenshotPin, "Pin a region above every window"),
+        ]),
         group("Apps and helpers", [
             (.openTerminal, "Terminal: open or bring forward"), (.newTerminalWindow, "New terminal window"),
             (.showHelp, "Shortcut sheet"), (.reloadConfig, "Reload config.jsonc"), (.gestureStatus, "Gesture status"),

@@ -98,6 +98,13 @@ public enum HelpSheet {
             row(.switcherWorkspaceNext, "Next window (this workspace)"),
             row(.switcherWorkspacePrevious, "Previous window (this workspace)"),
             k(.switcherNext) == nil ? nil : Row(keys: "⌘ W / ⌘ Q", text: "In the switcher: close the window / quit its app")])
+        add("Screenshots", [
+            row(.screenshotRegion, "Region or window: annotate, then ↩ copy, ⌘S save, ⌘P pin"),
+            row(.screenshotWindow, "A window on its own"),
+            row(.screenshotScreen, "The screen under the mouse, to the clipboard"),
+            row(.screenshotText, "Copy the text (or QR code) in a region"),
+            row(.screenshotScroll, "Scrolling capture: select, then scroll"),
+            row(.screenshotPin, "Pin a region above every window")])
         add("Terminal", [
             row(.openTerminal, "Open the terminal, or bring it forward"),
             row(.newTerminalWindow, "New terminal window")])

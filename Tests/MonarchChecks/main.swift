@@ -114,7 +114,9 @@ struct ShortcutTests {
 
     static let unbound: [Action] = [.center, .leftThird, .rightThird, .leftTwoThirds, .rightTwoThirds,
                                     .restoreAllWindowsAlt, .openTerminal, .newTerminalWindow,
-                                    .switcherWorkspaceNext, .switcherWorkspacePrevious]
+                                    .switcherWorkspaceNext, .switcherWorkspacePrevious,
+                                    // Screenshots: only region (⌘⇧ X) and text (⌘⇧ 1) have a key; the rest are in the menu.
+                                    .screenshotWindow, .screenshotScreen, .screenshotScroll, .screenshotPin]
 
     func rejectsBadInput() {
         expect(Shortcut("ctrl+alt") == nil)
@@ -129,7 +131,7 @@ struct ShortcutTests {
         // this-workspace switcher (⌘` stays macOS's).
         expect(Set(Action.allCases.filter { $0.defaultShortcut.isEmpty })
                == Set(Self.unbound + Action.allCases.filter { $0.moveFollowWorkspace != nil || $0.nudgeDirection != nil }))
-        expect(parsed.count == Action.allCases.count - 24)
+        expect(parsed.count == Action.allCases.count - 28)
         expect(Set(parsed).count == parsed.count)
     }
 }
@@ -142,7 +144,7 @@ struct ConfigurationTests {
         expect(errors.isEmpty)
         expect(b.first { $0.0 == .snapLeft }?.1 == Shortcut("ctrl+cmd+left"))
         expect(!b.contains { $0.0 == .center })                    // "" disables
-        expect(b.count == Action.allCases.count - 24)               // 24 actions have no default (center among them)
+        expect(b.count == Action.allCases.count - 28)               // 28 actions have no default (center among them)
         expect(c.axTimeout == 0.25 && c.snappingEnabled)
     }
 
@@ -919,11 +921,56 @@ run("KeyRepeatTests.testWhichActionsRepeat") { KeyRepeatTests().testWhichActions
 run("ConfigTemplateTests.testErrorsNameTheLine") { ConfigTemplateTests().testErrorsNameTheLine() }
 run("ConfigTemplateTests.testTemplateDocumentsEverythingAndRoundTrips") { try ConfigTemplateTests().testTemplateDocumentsEverythingAndRoundTrips() }
 run("ConfigTemplateTests.testCommentedDefaultsFollowTheKeyGrid") { try ConfigTemplateTests().testCommentedDefaultsFollowTheKeyGrid() }
-print("\n\(checks) checks, \(failures) failed")
-exit(failures == 0 ? 0 : 1)
 run("BrightnessTests.testDDCPackets") { BrightnessTests().testDDCPackets() }
 run("BrightnessTests.testDDCReplies") { try BrightnessTests().testDDCReplies() }
 run("BrightnessTests.testAutoFollowsWithOffset") { BrightnessTests().testAutoFollowsWithOffset() }
 run("BrightnessTests.testSoftwareDimmingNeverGoesBlack") { BrightnessTests().testSoftwareDimmingNeverGoesBlack() }
 run("BrightnessTests.testDDCValuesAndSteps") { BrightnessTests().testDDCValuesAndSteps() }
 run("BrightnessTests.testSavedStateRoundTripsAndOldFilesLoad") { try BrightnessTests().testSavedStateRoundTripsAndOldFilesLoad() }
+run("ShotTextTests.testRowsTopToBottom") { ShotTextTests().testRowsTopToBottom() }
+run("ShotTextTests.testSameRowLeftToRight") { ShotTextTests().testSameRowLeftToRight() }
+run("ShotTextTests.testParagraphBreakAndIndent") { ShotTextTests().testParagraphBreakAndIndent() }
+run("ShotTextTests.testColumnGapKeepsSpaces") { ShotTextTests().testColumnGapKeepsSpaces() }
+run("ShotTextTests.testEmptyAndBlank") { ShotTextTests().testEmptyAndBlank() }
+run("ShotTextTests.testPayloadChoice") { ShotTextTests().testPayloadChoice() }
+run("ShotTextTests.testZoomKeepsAnchorFixed") { ShotTextTests().testZoomKeepsAnchorFixed() }
+run("ShotTextTests.testZoomClampsAndKeepsAspect") { ShotTextTests().testZoomClampsAndKeepsAspect() }
+run("ShotTextTests.testScrollFactorAndOpacity") { ShotTextTests().testScrollFactorAndOpacity() }
+run("TextSelectionTests.testReadingOrderAndAllText") { TextSelectionTests().testReadingOrderAndAllText() }
+run("TextSelectionTests.testCaretAndRanges") { TextSelectionTests().testCaretAndRanges() }
+run("TextSelectionTests.testHighlightOnePerRow") { TextSelectionTests().testHighlightOnePerRow() }
+run("TextSelectionTests.testEmptyPieces") { TextSelectionTests().testEmptyPieces() }
+run("AnnotationTests.testKeysPickTools") { AnnotationTests().testKeysPickTools() }
+run("AnnotationTests.testHitTesting") { AnnotationTests().testHitTesting() }
+run("AnnotationTests.testTopmostWins") { AnnotationTests().testTopmostWins() }
+run("AnnotationTests.testShiftConstraints") { AnnotationTests().testShiftConstraints() }
+run("AnnotationTests.testArrowHead") { try AnnotationTests().testArrowHead() }
+run("AnnotationTests.testFreehand") { try AnnotationTests().testFreehand() }
+run("AnnotationTests.testStepNumbering") { AnnotationTests().testStepNumbering() }
+run("AnnotationTests.testUndoRedo") { AnnotationTests().testUndoRedo() }
+run("AnnotationTests.testMoveAndReplace") { try AnnotationTests().testMoveAndReplace() }
+run("AnnotationTests.testCodableRoundTrip") { try AnnotationTests().testCodableRoundTrip() }
+run("AnnotationTests.testBoundsCoverStrokes") { AnnotationTests().testBoundsCoverStrokes() }
+run("CaptureGeometryTests.testDragRectModes") { CaptureGeometryTests().testDragRectModes() }
+run("CaptureGeometryTests.testSquareStaysSquareInsideBounds") { CaptureGeometryTests().testSquareStaysSquareInsideBounds() }
+run("CaptureGeometryTests.testClampAndSnap") { CaptureGeometryTests().testClampAndSnap() }
+run("CaptureGeometryTests.testFlipIsItsOwnInverse") { CaptureGeometryTests().testFlipIsItsOwnInverse() }
+run("CaptureGeometryTests.testPixelRectRetinaAndOtherDisplays") { CaptureGeometryTests().testPixelRectRetinaAndOtherDisplays() }
+run("CaptureGeometryTests.testPixelRectNeverEmptyOrOutside") { CaptureGeometryTests().testPixelRectNeverEmptyOrOutside() }
+run("CaptureGeometryTests.testNudgeStaysInside") { CaptureGeometryTests().testNudgeStaysInside() }
+run("CaptureGeometryTests.testHandlesAndResize") { CaptureGeometryTests().testHandlesAndResize() }
+run("CaptureGeometryTests.testToolbarPlacement") { CaptureGeometryTests().testToolbarPlacement() }
+run("CaptureGeometryTests.testWindowPickingIsFrontmost") { CaptureGeometryTests().testWindowPickingIsFrontmost() }
+run("CaptureGeometryTests.testLoupeRectClipsToImage") { CaptureGeometryTests().testLoupeRectClipsToImage() }
+run("CaptureGeometryTests.testFileNames") { CaptureGeometryTests().testFileNames() }
+run("ScrollStitcherTests.testScrollingDownWithHeaderAndFooter") { try ScrollStitcherTests().testScrollingDownWithHeaderAndFooter() }
+run("ScrollStitcherTests.testNoChangeAndBackwardsAreIgnored") { try ScrollStitcherTests().testNoChangeAndBackwardsAreIgnored() }
+run("ScrollStitcherTests.testBlankSpaceAndRepeatedRows") { try ScrollStitcherTests().testBlankSpaceAndRepeatedRows() }
+run("ScrollStitcherTests.testLargeScrollsAndLostFrames") { try ScrollStitcherTests().testLargeScrollsAndLostFrames() }
+run("ScrollStitcherTests.testNoiseFromAntiAliasing") { try ScrollStitcherTests().testNoiseFromAntiAliasing() }
+run("ScrollStitcherTests.testHeightCap") { try ScrollStitcherTests().testHeightCap() }
+run("ScrollStitcherTests.testStrideAndChecksum") { try ScrollStitcherTests().testStrideAndChecksum() }
+run("ScrollStitcherTests.testManyFramesAreFast") { try ScrollStitcherTests().testManyFramesAreFast() }
+run("ScrollStitcherTests.testGeometry") { ScrollStitcherTests().testGeometry() }
+print("\n\(checks) checks, \(failures) failed")
+exit(failures == 0 ? 0 : 1)

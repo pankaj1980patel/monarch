@@ -41,8 +41,22 @@ public struct AppConfiguration: Codable, Sendable, Equatable {
     public var fullScreen: FullScreenMode = .native
     /// Which hand's letter grid places, moves, focuses and swaps windows (see `KeyGrid`).
     public var keyGrid: KeyGrid = .right
+    /// Where ⌘S saves screenshots ("" = ~/Pictures/Screenshots). "~" is expanded.
+    public var screenshotFolder: String = ""
+    /// File type of saved screenshots.
+    public var screenshotFormat: ScreenshotFileFormat = .png
+    /// A small preview in the corner after a capture.
+    public var screenshotThumbnail: Bool = true
+    /// Region capture: letting go of the mouse copies at once, without the annotation toolbar.
+    public var screenshotCopyOnSelect: Bool = false
 
     public init() {}
+
+    /// `screenshotFolder` as a path: "" means ~/Pictures/Screenshots, "~" is the home folder.
+    public var screenshotFolderPath: String {
+        let t = screenshotFolder.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? NSHomeDirectory() + "/Pictures/Screenshots" : (t as NSString).expandingTildeInPath
+    }
 
     public static var defaultBindings: [String: String] {
         Dictionary(uniqueKeysWithValues: Action.allCases.map { ($0.rawValue, $0.defaultShortcut) })
@@ -86,6 +100,10 @@ public struct AppConfiguration: Codable, Sendable, Equatable {
         // An unknown value falls back to the default instead of rejecting the whole file.
         minimizedOpen = MinimizedOpen(rawValue: (try? c.decodeIfPresent(String.self, forKey: .minimizedOpen)) ?? "") ?? .current
         fullScreen = FullScreenMode(rawValue: (try? c.decodeIfPresent(String.self, forKey: .fullScreen)) ?? "") ?? .native
+        screenshotFolder = try c.decodeIfPresent(String.self, forKey: .screenshotFolder) ?? ""
+        screenshotFormat = ScreenshotFileFormat(rawValue: (try? c.decodeIfPresent(String.self, forKey: .screenshotFormat)) ?? "") ?? .png
+        screenshotThumbnail = try c.decodeIfPresent(Bool.self, forKey: .screenshotThumbnail) ?? true
+        screenshotCopyOnSelect = try c.decodeIfPresent(Bool.self, forKey: .screenshotCopyOnSelect) ?? false
         appRules = try c.decodeIfPresent([AppRule].self, forKey: .appRules) ?? []
         appShortcuts = try c.decodeIfPresent([String: String].self, forKey: .appShortcuts) ?? [:]
         scratchpadApp = (try c.decodeIfPresent(String.self, forKey: .scratchpadApp) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -255,6 +273,11 @@ public enum FullScreenMode: String, Codable, Sendable, CaseIterable {
 }
 
 /// Where a minimized window opens when it's picked in the overview's bottom panel.
+/// File type of saved screenshots.
+public enum ScreenshotFileFormat: String, Codable, Sendable, CaseIterable {
+    case png, jpeg, heic
+}
+
 public enum MinimizedOpen: String, Codable, Sendable, CaseIterable {
     /// On the workspace it was minimized from (that workspace is shown).
     case origin

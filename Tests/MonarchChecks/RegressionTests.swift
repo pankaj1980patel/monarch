@@ -1190,7 +1190,7 @@ struct ConfigRegressionTests {
         expect(r.errors.isEmpty)
         expect(!r.bindings.contains { $0.0 == .snapLeft })
         expect(r.bindings.first { $0.0 == .snapRight }?.1 == Shortcut("ctrl+cmd+right"))
-        expect(r.bindings.count == Action.allCases.count - 25)           // and 24 actions have no default
+        expect(r.bindings.count == Action.allCases.count - 29)           // and 28 actions have no default
         // An action whose key was removed from the dictionary falls back to its default.
         var m = AppConfiguration()
         m.bindings.removeValue(forKey: "snap.left")
@@ -1211,7 +1211,7 @@ struct ConfigRegressionTests {
         expect(r.errors.count == 3)
         // Bad entries are skipped, the rest still resolve.
         expect(!r.bindings.contains { $0.0 == .snapLeft || $0.0 == .snapTop })
-        expect(r.bindings.count == Action.allCases.count - 26)           // and 24 actions have no default
+        expect(r.bindings.count == Action.allCases.count - 30)           // and 28 actions have no default
     }
 
     func testGesturesDecoding() throws {
@@ -1419,7 +1419,7 @@ struct HelpRegressionTests {
         let s = HelpSheet.sections(bindings: defaults(), states: st, gestures: true)
         // The terminal has no default key (iTerm's own hotkey), so its section is gone.
         expect(s.map(\.title) == ["How the keys work (thumb on ⌥)", "Auto focus (mouse)", "Snap", "Two screens",
-                                  "Resize and swap", "Workspaces (per screen)", "Switch (raises only one window)", "Helpers"])
+                                  "Resize and swap", "Workspaces (per screen)", "Switch (raises only one window)", "Screenshots", "Helpers"])
         let ws = s.first { $0.title.hasPrefix("Workspaces") }!
         expect(ws.rows.contains(HelpSheet.Row(keys: "⌥ 1…9, 0", text: "Show workspace N on screen under mouse (0 = 10)")))
         expect(ws.rows.contains(HelpSheet.Row(keys: "⌥⇧ 1…9, 0", text: "Send focused window to workspace N")))

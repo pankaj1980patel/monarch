@@ -27,6 +27,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
                                                   overview: overview, appExpose: appExpose, perf: perf)
     private let sheet = SheetPanel()
     private lazy var brightness = BrightnessController(displays: displays)
+    /// Screenshots: built at launch so the overlay is ready the moment its key is pressed.
+    private lazy var screenshots = ScreenshotController(
+        settings: screenshotSettings, annotations: Annotator(),
+        pinner: ShotPinner(notice: { [unowned self] in toast.show($0, seconds: 1.6) }),
+        text: ShotTextRecognizer(), scroll: ScrollCapture(notice: { [unowned self] in toast.show($0, seconds: 1.6) }),
+        notice: { [unowned self] in toast.show($0, seconds: 1.6) },
+        record: { [unowned self] name, ms in perf.stats.record(name, ms: ms) })
     /// The open menu's brightness sliders, by display UUID (rebuilt with the menu).
     private var brightnessRows: [String: BrightnessRow] = [:]
     private lazy var switcher = SwitcherController(engine: engine, displays: displays, autoFocus: autoFocus,
@@ -74,7 +81,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
             guard permissions.isTrusted else { permissions.prompt(); return }
             // Any other shortcut closes App Exposé first: it would keep showing windows as they were.
             if appExpose.isOpen, action != .toggleAppExpose { appExpose.close() }
-            if action.isSwitcherAction {
+            if action.isScreenshotAction {
+                if overview.isOpen { overview.close() }          // one overlay at a time
+                if switcher.isOpen { switcher.cancel() }
+                if let mode = Self.captureMode(action) { screenshots.perform(mode) }
+            }
+            else if action.isSwitcherAction {
                 if overview.isOpen { overview.close() }          // one overlay at a time
                 switcher.perform(action, eventTime: time)
             }
@@ -104,6 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
         }
         displays.onChange = { [unowned self] in
             brightness.displaysChanged()
+            screenshots.displaysChanged()
             autoFocus.displaysChanged()
             workspaces.displaysChanged()
             dragSnap.displaysChanged()
@@ -166,6 +179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
         }
 
         _ = brightness             // dims the screens kept dimmed, and starts auto brightness
+        _ = screenshots            // overlay panels made now, so the first capture is instant
         setUpStatusItem()
         // From the moment the process started (not when this object was made). Window discovery
         // carries on in the background after this, so the name says so.
@@ -174,6 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
 
     func applicationWillTerminate(_ notification: Notification) {
         brightness.stop()
+        screenshots.flushClipboard()              // a lazily copied shot must outlive Monarch
         commandServer.stop()
         hotkeys.unregisterAll()
         SystemSwitcher.setSystemEnabled(true)      // give ⌘Tab back to macOS
@@ -272,6 +287,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
 
     private func applyBindings() {
         defer { syncAutoFocus() }
+        screenshots.update(settings: screenshotSettings)
         guard config.snappingEnabled, permissions.isTrusted else { hotkeys.unregisterAll(); return }
         let (bindings, errors) = config.resolvedBindings()
         bindingErrors = errors
@@ -435,6 +451,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
         if agent.status == .requiresApproval {
             menu.addItem(action("    Allow Monarch in Login Items…", #selector(openLoginItems)))
         }
+        menu.addItem(screenshotMenuItem())
         menu.addItem(action("Settings…", #selector(openSettings), key: ","))
         menu.addItem(action("Shortcuts…", #selector(openShortcuts)))
         menu.addItem(action("Open Configuration File", #selector(openConfig)))
@@ -470,6 +487,76 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
         }
         if !NSRunningApplication.runningApplications(withBundleIdentifier: "app.monitorcontrol.MonitorControl").isEmpty {
             menu.addItem(info("    ⚠︎ MonitorControl is running: it dims the same screens (quit it)"))
+        }
+    }
+
+    // MARK: Screenshots
+
+    private var screenshotSettings: ScreenshotSettings {
+        var s = ScreenshotSettings()
+        s.folder = URL(fileURLWithPath: config.screenshotFolderPath, isDirectory: true)
+        s.format = ScreenshotFormat(rawValue: config.screenshotFormat.rawValue) ?? .png
+        s.showThumbnail = config.screenshotThumbnail
+        s.copyOnSelect = config.screenshotCopyOnSelect
+        return s
+    }
+
+    static func captureMode(_ a: Action) -> CaptureMode? {
+        switch a {
+        case .screenshotRegion: .region
+        case .screenshotWindow: .window
+        case .screenshotScreen: .screen
+        case .screenshotText: .text
+        case .screenshotScroll: .scroll
+        case .screenshotPin: .pin
+        default: nil
+        }
+    }
+
+    /// "Screenshot ▸" with every capture mode and its key.
+    private func screenshotMenuItem() -> NSMenuItem {
+        let item = NSMenuItem(title: "Screenshot", action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        let modes: [(Action, String)] = [
+            (.screenshotRegion, "Capture Region or Window"), (.screenshotWindow, "Capture Window"),
+            (.screenshotScreen, "Capture Screen to Clipboard"), (.screenshotText, "Copy Text from Screen"),
+            (.screenshotScroll, "Scrolling Capture"), (.screenshotPin, "Pin a Region"),
+        ]
+        for (a, title) in modes {
+            let key = hotkeys.registrations[a].flatMap { $0.ok ? $0.shortcut.description : nil }
+            let i = action(title + (key.map { "  " + $0 } ?? ""), #selector(captureFromMenu(_:)))
+            i.representedObject = a.rawValue
+            sub.addItem(i)
+        }
+        sub.addItem(.separator())
+        sub.addItem(action("Close All Pinned Shots", #selector(closePinnedShots)))
+        sub.addItem(action("Open Screenshots Folder", #selector(openScreenshotFolder)))
+        if !CGPreflightScreenCaptureAccess() {
+            sub.addItem(.separator())
+            sub.addItem(action("Allow Screen Recording…", #selector(allowScreenRecording)))
+        }
+        item.submenu = sub
+        return item
+    }
+
+    @objc private func captureFromMenu(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let a = Action(rawValue: raw), let mode = Self.captureMode(a) else { return }
+        // After the menu has closed, so it isn't in the frozen picture.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [unowned self] in screenshots.perform(mode) }
+    }
+
+    @objc private func closePinnedShots() { screenshots.closeAllPins() }
+
+    @objc private func openScreenshotFolder() {
+        let url = URL(fileURLWithPath: config.screenshotFolderPath, isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(url)
+    }
+
+    @objc private func allowScreenRecording() {
+        if !CGRequestScreenCaptureAccess(),
+           let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+            NSWorkspace.shared.open(u)
         }
     }
 

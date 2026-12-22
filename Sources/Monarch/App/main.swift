@@ -7,6 +7,10 @@ let monarchAgentLabel = "dev.monarch.Monarch.agent"
 /// Asks a running Monarch to quit so the agent-managed copy can take over.
 let monarchHandoverNote = Notification.Name("dev.monarch.Monarch.handover")
 
+// `Monarch --recognize-text <file>`: OCR for a running Monarch, in a process that exits after
+// (see TextHelper). First: it never starts the app.
+TextHelper.runIfRequested()
+
 // `monarch <command>` (this same binary, run with a command): talks to the running copy over
 // its socket and exits. Before everything else: it never starts an app or takes over.
 CommandClient.runIfRequested()
