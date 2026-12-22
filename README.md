@@ -64,10 +64,11 @@ They're the same code as in Monarch, so you never need them next to it: while Mo
 ### With Homebrew
 
 ```sh
-brew tap pankaj1980patel/monarch https://github.com/pankaj1980patel/monarch
-brew trust pankaj1980patel/monarch        # Homebrew 7 and later: it loads only taps you trust
+brew trust pankaj1980patel/monarch        # Homebrew 7 and later, once: it loads only taps you trust
 brew install --cask pankaj1980patel/monarch/monarch
 ```
+
+The casks are in [pankaj1980patel/homebrew-monarch](https://github.com/pankaj1980patel/homebrew-monarch), which Homebrew adds by itself. On Homebrew before 7, leave out the `brew trust` line.
 
 Just the screenshots or just the brightness (see [below](#just-the-screenshots-or-just-the-brightness)):
 
