@@ -191,6 +191,8 @@ The tables below show the default right-hand keys. With `"left"`, read I→Q, O�
 
 **Pick your own keys** in **Shortcuts…** (menu bar, or the button in Settings): click an action's key and press the new one. Esc cancels, ⌫ removes the key, ↺ restores the default. A key that another action already uses is refused, with that action named. Keys you pick stay as picked whatever `keyGrid` says, so you can keep half the grid on each hand. Monarch's shortcuts pause while a key is being recorded.
 
+**Monarch Shot on its own** has the same recorder: **Keyboard Shortcuts…** in its menu bar menu, for its six screenshot keys (region ⌘⇧ X and text ⌘⇧ 1 by default; window, screen, scroll and pin start with no key). While Monarch runs, Monarch Shot hides and Monarch's own keys are used, so change them in Monarch's **Shortcuts…** then.
+
 macOS binds "Switch to Desktop 1–9" to ⌥ 1–9 on some Macs. Monarch's workspaces replace Spaces, so turn those off in System Settings › Keyboard › Keyboard Shortcuts › Mission Control.
 
 ### Snapping and layout
