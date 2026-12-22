@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Monarch: a lightweight window manager for macOS</title>
-<meta name="description" content="Monarch is a free, open-source window manager for macOS: keyboard window snapping, ten workspaces per display without Spaces, a ⌘Tab window switcher, an overview and trackpad gestures. Native Swift, no Screen Recording permission.">
+<meta name="description" content="Monarch is a free, open-source window manager for macOS: keyboard window snapping, ten workspaces per display without Spaces, a ⌘Tab window switcher, an overview and trackpad gestures. Native Swift, no network access.">
 <link rel="canonical" href="https://pankaj1980patel.github.io/monarch/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Monarch: a lightweight window manager for macOS">
@@ -48,6 +48,9 @@
   .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:18px 20px; }
   .card h3 { margin:0 0 6px; font-size:18px; }
   .card p { margin:0; color:var(--muted); font-size:15px; }
+  pre { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; overflow-x:auto; margin:0 0 16px; }
+  pre code { background:none; border:0; padding:0; font-size:14px; line-height:1.6; }
+  .comment { color:var(--muted); }
   table { width:100%; border-collapse:collapse; font-size:15px; }
   td { padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
   td:first-child { white-space:nowrap; font-weight:600; width:1%; padding-right:24px; }
@@ -63,7 +66,7 @@
     <a class="btn primary" href="https://github.com/pankaj1980patel/monarch/releases/latest">Download for macOS</a>
     <a class="btn" href="https://github.com/pankaj1980patel/monarch">Source on GitHub</a>
   </div>
-  <p class="note">macOS 15 or later · or <code>brew trust pankaj1980patel/monarch</code> then <code>brew install --cask pankaj1980patel/monarch/monarch</code></p>
+  <p class="note">macOS 15 or later · or <a href="#homebrew">install with Homebrew</a></p>
 
   <img class="hero" src="images/overview.png" alt="Monarch overview: each workspace shown as a card listing its windows, with a plus card for the next empty workspace" width="2000" height="1250">
 
@@ -80,13 +83,34 @@
   <h2>Built to stay out of the way</h2>
   <table>
     <tr><td>No polling</td><td>Driven by hotkeys, Accessibility notifications and a listen-only mouse tap. Idle means idle.</td></tr>
-    <tr><td>Privacy</td><td>No screenshots, no Screen Recording permission, no network access. Only Accessibility.</td></tr>
+    <tr><td>Privacy</td><td>No network access. Accessibility is all the window manager needs; Screen Recording is asked for only when you take a screenshot.</td></tr>
     <tr><td>Resilient</td><td>Each app gets its own queue with a timeout, so a frozen app can't freeze your window manager.</td></tr>
     <tr><td>Plain-text config</td><td>One JSON file, checked before it's applied. Every shortcut can be changed or turned off.</td></tr>
   </table>
 
+  <h2 id="homebrew">Install with Homebrew</h2>
+  <p>Trust the tap once (Homebrew 7 and later load casks only from taps you trust; older Homebrew has no <code>brew trust</code>, so skip that line):</p>
+  <pre><code>brew trust pankaj1980patel/monarch</code></pre>
+  <p>Then install any of the three:</p>
+  <pre><code>brew install --cask pankaj1980patel/monarch/monarch            <span class="comment"># Monarch</span>
+brew install --cask pankaj1980patel/monarch/monarch-shot       <span class="comment"># Monarch Shot</span>
+brew install --cask pankaj1980patel/monarch/monarch-displays   <span class="comment"># Monarch Displays</span></code></pre>
+  <p>Use the full name: Homebrew's own <code>monarch</code> cask is a different app. The casks are in <a href="https://github.com/pankaj1980patel/homebrew-monarch">pankaj1980patel/homebrew-monarch</a>, which Homebrew adds by itself.</p>
+  <table>
+    <tr><td><code>monarch</code></td><td>Monarch: window manager, with screenshots and display brightness built in. Allow <strong>Accessibility</strong>.</td></tr>
+    <tr><td><code>monarch-shot</code></td><td>Monarch Shot: screenshots (annotate, pin, copy text, scrolling capture). Allow <strong>Screen &amp; System Audio Recording</strong>.</td></tr>
+    <tr><td><code>monarch-displays</code></td><td>Monarch Displays: brightness sliders for every display, and Auto Brightness. No permissions.</td></tr>
+  </table>
+  <p>Monarch already includes screenshots and brightness. Monarch Shot and Monarch Displays are for when you don't want the window manager; installed next to Monarch, they stay out of the way while it runs. Allow each permission in System Settings → Privacy &amp; Security.</p>
+  <p>The apps aren't notarized yet. If macOS refuses to open one, run this (with <code>Monarch Shot.app</code> or <code>Monarch Displays.app</code> for the others):</p>
+  <pre><code>xattr -dr com.apple.quarantine "/Applications/Monarch.app"</code></pre>
+  <p>To update or remove one (the same works for <code>monarch-shot</code> and <code>monarch-displays</code>):</p>
+  <pre><code>brew upgrade --cask pankaj1980patel/monarch/monarch
+brew uninstall --cask pankaj1980patel/monarch/monarch
+brew uninstall --cask --zap pankaj1980patel/monarch/monarch    <span class="comment"># also removes settings, caches and logs</span></code></pre>
+
   <h2>Get started</h2>
-  <p>Download, move <code>Monarch.app</code> to Applications, right-click it and choose <strong>Open</strong> the first time, then allow it under Privacy &amp; Security → Accessibility. Press <code>⌥⇧ /</code> to see every shortcut.</p>
+  <p>Without Homebrew: download, move <code>Monarch.app</code> to Applications, right-click it and choose <strong>Open</strong> the first time, then allow it under Privacy &amp; Security → Accessibility. Press <code>⌥⇧ /</code> to see every shortcut.</p>
   <p>Read the <a href="https://github.com/pankaj1980patel/monarch#readme">full guide</a>, or the <a href="https://github.com/pankaj1980patel/monarch/blob/main/docs/guides/switching-to-monarch.md">switching guide</a> if you're coming from Rectangle, AeroSpace, yabai or Hammerspoon.</p>
 
   <footer>Monarch is MIT licensed. <a href="blueprint.html">Architecture and roadmap</a>.</footer>
