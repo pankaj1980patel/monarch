@@ -4,6 +4,11 @@ All notable changes to Monarch are listed here. Versions follow [semantic versio
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-22
+
+### Changed
+- README, website and Homebrew tap: how to change Monarch Shot's keys in its Keyboard Shortcuts window. The apps are the same as 0.1.2.
+
 ## [0.1.2] - 2026-12-22
 
 ### Added
@@ -101,7 +106,8 @@ First release.
 - Trackpad gestures: four-finger workspace switching, three-finger overview and App Exposé, resting thumb rejection, scroll blocking during swipes.
 - Shortcut sheet, gesture status, `config.json` checked before it's applied, Launch at Login with crash restart.
 
-[Unreleased]: https://github.com/pankaj1980patel/monarch/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/pankaj1980patel/monarch/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/pankaj1980patel/monarch/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/pankaj1980patel/monarch/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/pankaj1980patel/monarch/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/pankaj1980patel/monarch/releases/tag/v0.1.0
