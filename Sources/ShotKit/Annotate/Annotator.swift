@@ -87,6 +87,7 @@ final class DrawingSession: AnnotationSession {
         case .pin: onAction?(.pin)
         case .copyAllText: onAction?(.copyAllText)
         case .selectText: onAction?(.selectText)
+        case .scrollCapture: onAction?(.scrollCapture)
         case .escape:
             if drawing.selectedID != nil { drawing.select(nil) }
             else if drawing.tool != nil { pick(nil) }

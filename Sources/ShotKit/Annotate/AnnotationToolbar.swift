@@ -91,12 +91,12 @@ final class AnnotationToolbar: NSVisualEffectView {
         undoButton.onClick = { [weak self] in self?.onUndo?() }
         place(undoButton, width: 26, height: 26)
         let actions: [(String, String, ScreenshotAction)] = [
-            ("text.viewfinder", "Copy all its text (⌘T)", .copyAllText),
-            ("text.magnifyingglass", "Select its text right on the shot (⌘⇧T)", .selectText),
-            ("pin", "Pin above windows (⌘P)", .pin),
-            ("arrow.up.and.down.text.horizontal", "Scrolling capture", .scrollCapture),
-            ("square.and.arrow.down", "Save (⌘S)", .save),
-            ("doc.on.doc", "Copy (⌘C or Return)", .copy),
+            ("text.viewfinder", "Copy all its text (O)", .copyAllText),
+            ("text.magnifyingglass", "Select its text right on the shot (T)", .selectText),
+            ("pin", "Pin above windows (P)", .pin),
+            ("arrow.up.and.down.text.horizontal", "Scrolling capture (J)", .scrollCapture),
+            ("square.and.arrow.down", "Save (S)", .save),
+            ("doc.on.doc", "Copy (C or Return)", .copy),
             ("xmark", "Close (Esc)", .cancel),
         ]
         for (symbol, tip, action) in actions {

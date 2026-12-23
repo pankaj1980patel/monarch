@@ -25,6 +25,12 @@ struct AnnotationTests {
         expect(r("c", cmd: true) == .copy && r("s", cmd: true) == .save)
         expect(r("p", cmd: true) == .pin && r("t", cmd: true) == .copyAllText)
         expect(r("t", cmd: true, shift: true) == .selectText)
+        // The actions' single keys, and the tools that moved to make room (text I, pen D, ellipse E).
+        expect(r("t") == .selectText && r("T") == .selectText && r("o") == .copyAllText)
+        expect(r("c") == .copy && r("s") == .save && r("p") == .pin && r("j") == .scrollCapture)
+        expect(r("i") == .tool(.text) && r("d") == .tool(.pen) && r("e") == .tool(.ellipse))
+        let actionKeys: Set<Character> = ["t", "o", "c", "s", "p", "j"]
+        expect(AnnotationKind.allCases.allSatisfy { !actionKeys.contains($0.key) })     // no tool hidden behind an action
         expect(r("", 36) == .returnCopy && r("", 53) == .escape && r("", 51) == .delete && r("", 117) == .delete)
         expect(r("q", cmd: true) == nil && r("1") == nil)
     }

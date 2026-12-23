@@ -2,7 +2,7 @@ import AppKit
 import MonarchCore
 import MonarchKit
 
-/// Selecting the shot's text in place (⌘⇧T): the overlay lays a `LiveTextView` over the
+/// Selecting the shot's text in place (T): the overlay lays a `LiveTextView` over the
 /// selection, shows "Reading text…" in the label above it, then the text to drag over.
 extension SelectionOverlayView {
     var isSelectingText: Bool { liveText != nil }
@@ -72,16 +72,17 @@ extension SelectionOverlayView {
         refresh()
     }
 
-    /// ⌘C / Return copy the selected text (all of it when nothing or everything is selected, laid
-    /// out with its columns), ⌘A selects all, Esc and ⌘⇧T go back to the picture. While still
+    /// C, ⌘C and Return copy the selected text (all of it when nothing or everything is selected,
+    /// laid out with its columns), ⌘A selects all, Esc, T and ⌘⇧T go back to the picture. While still
     /// reading, every other key waits too. Keys this doesn't take go on to the toolbar's shortcuts.
     func handleLiveTextKey(_ event: NSEvent) -> Bool {
         guard let v = liveText else { return false }
         let f = event.modifierFlags
         let ch = event.charactersIgnoringModifiers?.lowercased()
-        if event.keyCode == 53 || (f.contains(.command) && f.contains(.shift) && ch == "t") { endLiveText(); return true }
+        let plain = f.intersection([.command, .option, .control]).isEmpty
+        if event.keyCode == 53 || (ch == "t" && (plain || (f.contains(.command) && f.contains(.shift)))) { endLiveText(); return true }
         guard v.hasText else { return true }
-        if (f.contains(.command) && ch == "c") || event.keyCode == 36 || event.keyCode == 76 {
+        if (ch == "c" && (plain || f.contains(.command))) || event.keyCode == 36 || event.keyCode == 76 {
             onCommit?(self, .copyRecognized(v.selectedText ?? liveTextPlain))
             return true
         }

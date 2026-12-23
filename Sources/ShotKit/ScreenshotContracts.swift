@@ -38,8 +38,8 @@ enum ScreenshotAction: Sendable {
     case copy               // ⌘C / ↩
     case save               // ⌘S
     case pin                // ⌘P
-    case copyAllText      // ⌘T: all the text to the clipboard
-    case selectText     // ⌘⇧T: select the text on the shot itself (Live Text style)
+    case copyAllText      // O (or ⌘T): all the text to the clipboard
+    case selectText     // T (or ⌘⇧T): select the text on the shot itself (Live Text style)
     case scrollCapture      // start a scrolling capture of this selection
     case cancel             // Esc
 }

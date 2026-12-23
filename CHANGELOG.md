@@ -4,6 +4,9 @@ All notable changes to Monarch are listed here. Versions follow [semantic versio
 
 ## [Unreleased]
 
+### Changed
+- Screenshot toolbar: the actions have single keys. T selects the text on the shot (was ⌘⇧T), O copies all its text (was ⌘T), C copies, S saves, P pins, J starts a scrolling capture; the ⌘ keys still work. To make room, the text tool moves to I, the pen to D and the ellipse to E.
+
 ## [0.1.4] - 2026-12-23
 
 ### Changed

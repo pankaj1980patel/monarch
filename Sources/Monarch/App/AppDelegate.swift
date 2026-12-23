@@ -71,7 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
         }
 
         SystemSwitcher.installCrashGuard()
-        // After an update, let macOS compile the text model before the first ⌘⇧T needs it.
+        // After an update, let macOS compile the text model before the first text read needs it.
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { TextRecognitionJob.warmUp() }
         hotkeys.install()
         hotkeys.appHandler = { [unowned self] bundleID in

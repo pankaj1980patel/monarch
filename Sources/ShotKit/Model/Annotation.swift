@@ -16,10 +16,10 @@ public enum AnnotationKind: String, CaseIterable, Sendable {
         case .arrow: "a"
         case .rectangle: "r"
         case .highlight: "h"
-        case .ellipse: "o"
+        case .ellipse: "e"
         case .line: "l"
-        case .pen: "p"
-        case .text: "t"
+        case .pen: "d"
+        case .text: "i"
         case .step: "n"
         case .pixelate: "x"
         case .blur: "b"
@@ -376,7 +376,7 @@ public struct AnnotationDocument: Equatable, Sendable {
 
 /// Where the annotation toolbar's key presses go (pure, so it can be checked).
 public enum AnnotationKeyIntent: Equatable, Sendable {
-    case tool(AnnotationKind), undo, redo, delete, copy, save, pin, copyAllText, selectText, returnCopy, escape
+    case tool(AnnotationKind), undo, redo, delete, copy, save, pin, copyAllText, selectText, scrollCapture, returnCopy, escape
 
     /// `chars` is charactersIgnoringModifiers, `keyCode` the hardware code.
     public static func resolve(chars: String, keyCode: UInt16, command: Bool, shift: Bool, option: Bool, control: Bool) -> AnnotationKeyIntent? {
@@ -395,6 +395,15 @@ public enum AnnotationKeyIntent: Equatable, Sendable {
             }
         }
         if command || option { return nil }
-        return AnnotationKind.forKey(c).map { .tool($0) }
+        // The actions have single keys too (the ⌘ ones above still work); the tools use other letters.
+        switch Character(c.lowercased()) {
+        case "t": return .selectText
+        case "o": return .copyAllText
+        case "c": return .copy
+        case "s": return .save
+        case "p": return .pin
+        case "j": return .scrollCapture
+        default: return AnnotationKind.forKey(c).map { .tool($0) }
+        }
     }
 }

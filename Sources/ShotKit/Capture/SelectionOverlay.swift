@@ -33,7 +33,7 @@ final class SelectionOverlayView: NSView {
     private var copyOnSelect = false
     private var annotations: AnnotationSessionMaking?
     private(set) var session: AnnotationSession?
-    /// The shot's text, selectable in place (⌘⇧T), and what the label above the selection says
+    /// The shot's text, selectable in place (T), and what the label above the selection says
     /// meanwhile. Driven from SelectionOverlay+Text.swift.
     var liveText: LiveTextView?
     var liveTextPlain = ""
@@ -522,6 +522,14 @@ final class SelectionOverlayView: NSView {
             default: return false
             }
             return true
+        }
+        // The same single keys as the toolbar's, for a selection that has no toolbar.
+        if selection != nil, event.modifierFlags.intersection([.option, .control]).isEmpty {
+            let single: [String: ScreenshotAction] = ["t": .selectText, "o": .copyAllText, "c": .copy, "s": .save, "p": .pin, "j": .scrollCapture]
+            if let key = event.charactersIgnoringModifiers?.lowercased(), let action = single[key] {
+                commit(action)
+                return true
+            }
         }
         switch event.keyCode {
         case 53:                                                    // Esc
