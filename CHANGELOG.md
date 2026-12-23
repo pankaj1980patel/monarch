@@ -4,6 +4,8 @@ All notable changes to Monarch are listed here. Versions follow [semantic versio
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-23
+
 ### Changed
 - Monarch OCR, the shared text reader, stays running while Monarch or Monarch Shot is open instead of quitting after half an hour without a read, and each app starts it at launch. The text model stays loaded, so a read after a long pause doesn't wait for macOS to load or compile it again.
 - Monarch OCR exits (after the read in progress) when macOS is critically short of memory, when an update replaces the app it runs from, or when a newer app speaks a newer protocol; an older app gets an error instead, so two versions don't take turns restarting it.
@@ -110,7 +112,8 @@ First release.
 - Trackpad gestures: four-finger workspace switching, three-finger overview and App Exposé, resting thumb rejection, scroll blocking during swipes.
 - Shortcut sheet, gesture status, `config.json` checked before it's applied, Launch at Login with crash restart.
 
-[Unreleased]: https://github.com/pankaj1980patel/monarch/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/pankaj1980patel/monarch/compare/v0.1.4...HEAD
+[0.1.4]: https://github.com/pankaj1980patel/monarch/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/pankaj1980patel/monarch/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/pankaj1980patel/monarch/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/pankaj1980patel/monarch/compare/v0.1.0...v0.1.1
