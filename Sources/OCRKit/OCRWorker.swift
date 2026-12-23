@@ -104,20 +104,35 @@ public enum OCRWorker {
         Log.info(.app, "OCR worker: ready (pid \(getpid()))")
 
         let state = Activity()
+        /// Exits now when no read is running, else right after it.
+        @Sendable func leave(_ why: String) {
+            let now = state.lock.withLock { () -> Bool in
+                if state.busy { state.leaveAfterRead = why }
+                return !state.busy
+            }
+            guard now else { return }
+            Log.info(.app, "OCR worker: \(why), exiting")
+            unlink(path)
+            exit(0)
+        }
+        let installed = executableStamp()
         let idle = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
         idle.schedule(deadline: .now() + 60, repeating: 60)
         idle.setEventHandler {
+            // An update replaced the app around this process: the next read starts the new code.
+            if let installed, executableStamp() != installed { leave("its app was updated"); return }
             let running = isClientRunning()
             let alone = state.lock.withLock { () -> Int in
                 state.checksAlone = state.busy || running ? 0 : state.checksAlone + 1
                 return state.checksAlone
             }
-            guard alone >= checksWithoutApps else { return }
-            Log.info(.app, "OCR worker: Monarch and Monarch Shot have quit, exiting")
-            unlink(path)
-            exit(0)
+            if alone >= checksWithoutApps { leave("Monarch and Monarch Shot have quit") }
         }
         idle.resume()
+        // The model is worth keeping, but not when macOS is short of memory: the next read reloads it.
+        let pressure = DispatchSource.makeMemoryPressureSource(eventMask: .critical, queue: .global(qos: .utility))
+        pressure.setEventHandler { leave("macOS is critically short of memory") }
+        pressure.resume()
 
         while true {
             let client = accept(listener, nil, nil)
@@ -128,12 +143,14 @@ public enum OCRWorker {
             state.lock.withLock { state.busy = true }
             let failed = handle(client)
             close(client)
-            state.lock.withLock { state.busy = false }
+            let pending = state.lock.withLock { () -> String? in state.busy = false; return state.leaveAfterRead }
             if failed {
-                // Vision stays broken in a process after a failed read: the next read gets a new worker.
+                // Vision stays broken in a process after a failed read (or a newer app is asking):
+                // the next read gets a new worker.
                 unlink(path)
                 exit(0)
             }
+            if let pending { leave(pending) }
         }
     }
 
@@ -172,7 +189,10 @@ public enum OCRWorker {
         case .otherVersion(let v):
             reply.error = "worker speaks protocol \(protocolVersion), not \(v)"
             UnixSocket.writeAll(fd, frame(reply))
-            return false
+            // A newer app: make way, so its retry starts the worker from its own (updated) bundle.
+            // An older one gets the error until it is updated too, instead of the two taking turns.
+            if v > protocolVersion { Log.info(.app, "OCR worker: an app speaks protocol \(v), newer than \(protocolVersion)") }
+            return v > protocolVersion
         case .model(let model):
             guard let image = TextRecognitionChild.readPixels(from: FileHandle(fileDescriptor: fd, closeOnDealloc: false)) else { return false }
             reply = VisionTextEngine.recognize(image, model: model)
@@ -288,6 +308,16 @@ public enum OCRWorker {
         let lock = NSLock()
         var busy = false
         var checksAlone = 0
+        /// Why to exit once the running read is done (memory pressure, an update), if so.
+        var leaveAfterRead: String?
+    }
+
+    /// The executable's identity on disk: an update replaces the file (new inode) or rewrites it.
+    private static func executableStamp() -> [Int]? {
+        guard let path = Bundle.main.executablePath else { return nil }
+        var st = stat()
+        guard stat(path, &st) == 0 else { return [] }          // gone: the app was moved or deleted
+        return [Int(st.st_ino), Int(st.st_mtimespec.tv_sec), Int(st.st_size)]
     }
 
     /// Workers this app started, kept until they exit so Foundation reaps them.

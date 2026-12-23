@@ -6,6 +6,7 @@ All notable changes to Monarch are listed here. Versions follow [semantic versio
 
 ### Changed
 - Monarch OCR, the shared text reader, stays running while Monarch or Monarch Shot is open instead of quitting after half an hour without a read, and each app starts it at launch. The text model stays loaded, so a read after a long pause doesn't wait for macOS to load or compile it again.
+- Monarch OCR exits (after the read in progress) when macOS is critically short of memory, when an update replaces the app it runs from, or when a newer app speaks a newer protocol; an older app gets an error instead, so two versions don't take turns restarting it.
 
 ## [0.1.3] - 2026-12-22
 
