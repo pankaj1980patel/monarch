@@ -10,8 +10,10 @@ import MonarchKit
 /// busy Mac, again after every macOS update) and keeps the result in that app's cache folder.
 /// Reading in one helper app with its own bundle id means the model is compiled and kept once,
 /// in ~/Library/Caches/dev.monarch.OCR, whichever app asks. The worker stays running between
-/// reads, so a read is a socket round trip instead of a process start and a model load; it
-/// exits after half an hour without a read (it holds 30-40 MB) and the next read starts it again.
+/// reads, so a read is a socket round trip instead of a process start and a model load. It stays
+/// while Monarch or Monarch Shot is open (it holds 30-40 MB), so the loaded model is never
+/// dropped between reads, and exits a couple of minutes after the last of them quits; each app
+/// starts it again at launch.
 ///
 /// Reads are one at a time: two compiles of the model at once are what made one of them fail.
 /// After a failed read the worker answers and exits, because the failure stays in the process
@@ -26,7 +28,11 @@ public enum OCRWorker {
     public static let bundleID = "dev.monarch.OCR"
     public static let protocolVersion: UInt32 = 1
     public static let requestMagic: UInt32 = 0x4D4F_4351      // "MOCQ"
-    static let idleExit: TimeInterval = 30 * 60
+    /// The worker exits after this many checks a minute apart find neither app running (more
+    /// than one, so Monarch restarting itself doesn't cost the loaded model).
+    static let checksWithoutApps = 2
+    /// The executables the worker stays for: Monarch and Monarch Shot, wherever installed.
+    static let clientExecutables = [".app/Contents/MacOS/Monarch", ".app/Contents/MacOS/MonarchShot"]
     /// The longest reply the client accepts: a screen of text is a few hundred kilobytes.
     static let maxReply = 64 << 20
 
@@ -101,9 +107,13 @@ public enum OCRWorker {
         let idle = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
         idle.schedule(deadline: .now() + 60, repeating: 60)
         idle.setEventHandler {
-            let quiet = state.lock.withLock { !state.busy && Date().timeIntervalSince(state.last) > idleExit }
-            guard quiet else { return }
-            Log.info(.app, "OCR worker: idle for \(Int(idleExit / 60)) minutes, exiting")
+            let running = isClientRunning()
+            let alone = state.lock.withLock { () -> Int in
+                state.checksAlone = state.busy || running ? 0 : state.checksAlone + 1
+                return state.checksAlone
+            }
+            guard alone >= checksWithoutApps else { return }
+            Log.info(.app, "OCR worker: Monarch and Monarch Shot have quit, exiting")
             unlink(path)
             exit(0)
         }
@@ -118,7 +128,7 @@ public enum OCRWorker {
             state.lock.withLock { state.busy = true }
             let failed = handle(client)
             close(client)
-            state.lock.withLock { state.busy = false; state.last = Date() }
+            state.lock.withLock { state.busy = false }
             if failed {
                 // Vision stays broken in a process after a failed read: the next read gets a new worker.
                 unlink(path)
@@ -126,6 +136,27 @@ public enum OCRWorker {
             }
         }
     }
+
+    /// True while a process of this user runs Monarch or Monarch Shot. When the process list
+    /// can't be read it answers true: staying costs memory, exiting costs a recompile.
+    static func isClientRunning() -> Bool {
+        let count = proc_listallpids(nil, 0)
+        guard count > 0 else { return true }
+        var pids = [pid_t](repeating: 0, count: Int(count) + 32)
+        let got = pids.withUnsafeMutableBufferPointer {
+            proc_listallpids($0.baseAddress, Int32($0.count * MemoryLayout<pid_t>.size))
+        }
+        guard got > 0 else { return true }
+        var path = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))     // PROC_PIDPATHINFO_MAXSIZE
+        for pid in pids.prefix(Int(got)) where pid > 0 {
+            let length = proc_pidpath(pid, &path, UInt32(path.count))
+            guard length > 0 else { continue }
+            if isClient(path: String(decoding: path.prefix(Int(length)), as: UTF8.self)) { return true }
+        }
+        return false
+    }
+
+    public static func isClient(path: String) -> Bool { clientExecutables.contains { path.hasSuffix($0) } }
 
     /// One request. True when Vision failed (the worker should exit).
     private static func handle(_ fd: Int32) -> Bool {
@@ -252,11 +283,11 @@ public enum OCRWorker {
         return fd
     }
 
-    /// Whether the worker is reading, and when it last finished.
+    /// Whether the worker is reading, and how many checks in a row found neither app running.
     private final class Activity: @unchecked Sendable {      // fields guarded by `lock`
         let lock = NSLock()
         var busy = false
-        var last = Date()
+        var checksAlone = 0
     }
 
     /// Workers this app started, kept until they exit so Foundation reaps them.

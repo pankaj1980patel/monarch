@@ -37,6 +37,17 @@ struct OCRWorkerTests {
         let back = try JSONDecoder().decode(TextRecognitionChild.Reply.self, from: framed.dropFirst(4))
         expect(back.model == "fast" && back.items.first?.text == "Hi")
     }
+
+    /// The worker stays for Monarch and Monarch Shot wherever they're installed, not for its own
+    /// helper (whose executable is MonarchOCR) or apps that merely start with the name.
+    func testWorkerStaysOnlyForMonarchAndMonarchShot() {
+        expect(OCRWorker.isClient(path: "/Applications/Monarch.app/Contents/MacOS/Monarch"))
+        expect(OCRWorker.isClient(path: "/Users/me/Applications/Monarch Shot.app/Contents/MacOS/MonarchShot"))
+        expect(!OCRWorker.isClient(path: "/Applications/Monarch.app/Contents/Helpers/Monarch OCR.app/Contents/MacOS/MonarchOCR"))
+        expect(!OCRWorker.isClient(path: "/Applications/Monarch Displays.app/Contents/MacOS/MonarchDisplays"))
+        expect(!OCRWorker.isClient(path: "/Applications/Monarchy.app/Contents/MacOS/Monarchy"))
+        expect(!OCRWorker.isClient(path: "/usr/local/bin/Monarch"))
+    }
 }
 
 // Every test must be listed here — a method missing from this list never runs.
@@ -45,5 +56,6 @@ extension OCRWorkerTests: Suite {
         ("testEveryModelSurvivesTheHeader", OCRWorkerTests.testEveryModelSurvivesTheHeader),
         ("testAnotherVersionOrMagicIsRefused", OCRWorkerTests.testAnotherVersionOrMagicIsRefused),
         ("testReplyIsLengthPrefixedJSON", OCRWorkerTests.testReplyIsLengthPrefixedJSON),
+        ("testWorkerStaysOnlyForMonarchAndMonarchShot", OCRWorkerTests.testWorkerStaysOnlyForMonarchAndMonarchShot),
     ] }
 }

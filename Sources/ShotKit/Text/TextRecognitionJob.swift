@@ -34,13 +34,14 @@ public final class TextRecognitionJob: @unchecked Sendable {        // `children
     /// An accurate read with a warm model is back well inside this.
     static let quickReadAfter: Double = 0.8
 
-    /// Once per app build and macOS build: one older-model read of a small picture with text, at
-    /// background priority, so the first real read after an update isn't the one that waits for
-    /// macOS to compile the model. It also starts the worker.
+    /// At each launch: one older-model read of a small picture with text, at background
+    /// priority. It starts the worker, which then keeps the model loaded while the app runs, and
+    /// when macOS has to compile the model (after an update, or when its copy was dropped) the
+    /// wait is paid here instead of by the first real read. With the model compiled it takes
+    /// a fraction of a second.
     public static func warmUp() {
-        let key = "screenshot.ocr.warmedFor"
-        let stamp = "\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?") \(ProcessInfo.processInfo.operatingSystemVersionString)"
-        guard UserDefaults.standard.string(forKey: key) != stamp, let image = sampleText() else { return }
+        UserDefaults.standard.removeObject(forKey: "screenshot.ocr.warmedFor")     // before 0.1.4: once per build
+        guard let image = sampleText() else { return }
         DispatchQueue.global(qos: .utility).async {
             let start = Date()
             let job = TextRecognitionJob()
@@ -52,7 +53,6 @@ public final class TextRecognitionJob: @unchecked Sendable {        // `children
                 Log.error(.app, "Screenshot text: couldn't prepare the text model: \(reply?.notes.joined(separator: "; ") ?? "no answer")")
                 return
             }
-            UserDefaults.standard.set(stamp, forKey: key)
             Log.info(.app, "Screenshot text: model ready (\(Int(Date().timeIntervalSince(start) * 1000)) ms)")
         }
     }
