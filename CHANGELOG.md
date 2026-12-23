@@ -4,6 +4,8 @@ All notable changes to Monarch are listed here. Versions follow [semantic versio
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-23
+
 ### Changed
 - Screenshot toolbar: the actions have single keys. T selects the text on the shot (was ⌘⇧T), O copies all its text (was ⌘T), C copies, S saves, P pins, J starts a scrolling capture; the ⌘ keys still work. To make room, the text tool moves to I, the pen to D and the ellipse to E.
 
@@ -115,7 +117,8 @@ First release.
 - Trackpad gestures: four-finger workspace switching, three-finger overview and App Exposé, resting thumb rejection, scroll blocking during swipes.
 - Shortcut sheet, gesture status, `config.json` checked before it's applied, Launch at Login with crash restart.
 
-[Unreleased]: https://github.com/pankaj1980patel/monarch/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/pankaj1980patel/monarch/compare/v0.1.5...HEAD
+[0.1.5]: https://github.com/pankaj1980patel/monarch/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/pankaj1980patel/monarch/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/pankaj1980patel/monarch/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/pankaj1980patel/monarch/compare/v0.1.1...v0.1.2
