@@ -23,14 +23,49 @@ public struct FocusHistory: Sendable {
 
     public init() {}
 
-    public mutating func record(window: UInt32, display: UInt32) {
-        lastByDisplay[display] = window
+    /// A record made because an app came forward, until its real focused window is known.
+    private struct Activation: Sendable {
+        let window: UInt32, pid: Int32, time: Double
+        let index: Int?                 // where the window was in `mru` (nil: not in it)
+        let display: UInt32, last: UInt32?
+    }
+    private var activation: Activation?
+    /// Longest after an app comes forward that its focus change still belongs to that.
+    public static let activationWindow = 0.5
+
+    /// An app came forward and `window` is the one it had focused before. Clicking another of
+    /// its windows reports this one first: `settleActivation` then takes it back.
+    public mutating func recordActivation(window: UInt32, display: UInt32, pid: Int32, now: Double) {
+        let a = Activation(window: window, pid: pid, time: now, index: mru.firstIndex(of: window),
+                           display: display, last: lastByDisplay[display])
+        record(window: window, display: display)
+        activation = a
+    }
+
+    /// `window` of app `pid` got focus. If that app came forward a moment ago with another
+    /// window, that one was never used: it goes back to its old place (it used to end up
+    /// second, so a quick ⌘Tab went to it instead of the app the user came from).
+    public mutating func settleActivation(window: UInt32, pid: Int32, now: Double) {
+        guard let a = activation, a.window != window else { return }
+        activation = nil
+        guard a.pid == pid, now - a.time < Self.activationWindow, mru.first == a.window else { return }
+        mru.removeFirst()
+        if let i = a.index { mru.insert(a.window, at: min(i, mru.count)) }
+        if lastByDisplay[a.display] == a.window { lastByDisplay[a.display] = a.last }
+    }
+
+    /// `display` nil: most recent, but not the last window of any display (a picked window
+    /// whose display isn't known).
+    public mutating func record(window: UInt32, display: UInt32?) {
+        if activation?.window != window { activation = nil }     // the same window reported twice settles nothing
+        if let display { lastByDisplay[display] = window }
         mru.removeAll { $0 == window }
         mru.insert(window, at: 0)
         if mru.count > Self.mruLimit { mru.removeLast() }
     }
 
     public mutating func forget(window: UInt32) {
+        activation = nil
         mru.removeAll { $0 == window }
         for (d, w) in lastByDisplay where w == window { lastByDisplay.removeValue(forKey: d) }
     }

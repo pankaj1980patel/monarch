@@ -36,7 +36,7 @@ final class AutoFocusManager {
             if let p = engine.pendingFocusID, p != id { return }
             // The window being picked may still be parked (macOS can report focus before the
             // restore's move has been read back): it still counts, on its own display.
-            record(id, picked: engine.pendingFocusID == id)
+            record(id, picked: engine.pendingFocusID == id, activation: engine.isReportingActivation)
             // A new window's focus can arrive before the window itself: record it when it does.
             focusedUnknown = engine.windows[id] == nil ? id : nil
         }
@@ -130,11 +130,25 @@ final class AutoFocusManager {
     /// itself (`picked`): ⌘Tab to a window on another workspace starts while it's still parked,
     /// and skipping it then left the previous window "most recent", so the next quick ⌘Tab
     /// went to the wrong window.
-    private func record(_ id: CGWindowID, picked: Bool = false) {
-        guard let w = engine.windows[id],
-              let d = FocusLogic.mruDisplay(frame: w.frame, displays: displays.displays, picked: picked,
-                                            parkedHome: picked ? parkedDisplay?(id) : nil) else { return }
-        history.record(window: id, display: d)
+    ///
+    /// A picked window always counts, even when its display can't be told. The cached frame can
+    /// be on a display that is gone (unplugged as the Mac went to sleep, when apps don't
+    /// answer): before a window is skipped as off screen, the window server is asked.
+    private func record(_ id: CGWindowID, picked: Bool = false, activation: Bool = false) {
+        guard let w = engine.windows[id] else { return }
+        let list = displays.displays
+        func display(_ frame: CGRect) -> UInt32? {
+            FocusLogic.mruDisplay(frame: frame, displays: list, picked: picked, parkedHome: picked ? parkedDisplay?(id) : nil)
+        }
+        let d = display(w.frame) ?? WindowList.frame(of: id).flatMap(display)
+        guard d != nil || picked else { return }
+        let now = PerformanceMonitor.now()
+        if activation, !picked, let d {
+            history.recordActivation(window: id, display: d, pid: w.pid, now: now)
+        } else {
+            history.settleActivation(window: id, pid: w.pid, now: now)
+            history.record(window: id, display: d)
+        }
     }
 
     // MARK: Cross-screen

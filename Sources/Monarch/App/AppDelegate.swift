@@ -47,6 +47,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
     private var runningCommand = false
     /// The pending re-read of window frames after displays change.
     private var frameRefresh: DispatchWorkItem?
+    private var wakeRecheck: DispatchWorkItem?
+    private var wakeTokens: [NSObjectProtocol] = []
+    private var unlockToken: NSObjectProtocol?
+
+    /// Reads every frame again and brings back windows stuck on a display that is gone, once
+    /// (wake, screens on and unlock come close together), after apps answer again.
+    private func recheckAfterWake() {
+        wakeRecheck?.cancel()
+        let item = DispatchWorkItem { [unowned self] in
+            engine.refreshFrames(reason: "wake")
+            // Once the frames are in: a stale one can say a stranded window is on screen.
+            let rescue = DispatchWorkItem { [unowned self] in workspaces.recheckAfterWake() }
+            wakeRecheck = rescue
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: rescue)
+        }
+        wakeRecheck = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: item)
+    }
     private var configErrors: [String] = []
     /// False while running on defaults because config.jsonc couldn't be used: nothing may be
     /// saved over the user's file until a reload succeeds.
@@ -141,6 +159,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Settin
             frameRefresh = item
             DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: item)
         }
+        // Apps don't answer while the Mac goes to sleep or is locked: frames read then are stale.
+        let recheck: @Sendable (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.recheckAfterWake() } }
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
+            wakeTokens.append(workspaceCenter.addObserver(forName: name, object: nil, queue: .main, using: recheck))
+        }
+        unlockToken = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main, using: recheck)
         gestures.onNotice = { [unowned self] text in toast.show(text, seconds: 1.4) }
         appExpose.onNotice = { [unowned self] text in toast.show(text, seconds: 1.4) }
         appExpose.willOpen = { [unowned self] in   // one overlay at a time

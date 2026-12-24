@@ -142,6 +142,56 @@ struct FocusRegressionTests {
         expect(big.mru.count == 60 && big.mru.first == 11 && big.mru.last == 12)
     }
 
+    /// Chrome in use, Code comes forward: macOS first reports the Code window it had focused
+    /// before (gst), then the one clicked (kurento). gst was never used.
+    func testAppComingForwardDoesNotCountItsOldWindow() {
+        let gst: UInt32 = 1, kurento: UInt32 = 2, chrome: UInt32 = 3, code: Int32 = 100
+        func inChrome() -> FocusHistory {
+            var h = FocusHistory()
+            for w in [kurento, gst, chrome] { h.record(window: w, display: 1) }
+            return h
+        }
+        var h = inChrome()
+        h.recordActivation(window: gst, display: 1, pid: code, now: 10)
+        h.settleActivation(window: kurento, pid: code, now: 10.1)
+        h.record(window: kurento, display: 1)
+        expect(h.mru == [kurento, chrome, gst])                // the bug: [kurento, gst, chrome]
+        // The old window reported twice before the clicked one: still not used.
+        h = inChrome()
+        h.recordActivation(window: gst, display: 1, pid: code, now: 10)
+        h.settleActivation(window: gst, pid: code, now: 10.05)
+        h.record(window: gst, display: 1)
+        h.settleActivation(window: kurento, pid: code, now: 10.1)
+        h.record(window: kurento, display: 1)
+        expect(h.mru == [kurento, chrome, gst])
+        // Nothing follows: the old window is the one in use.
+        h = inChrome()
+        h.recordActivation(window: gst, display: 1, pid: code, now: 10)
+        h.settleActivation(window: gst, pid: code, now: 10.1)
+        expect(h.mru == [gst, chrome, kurento] && h.lastByDisplay[1] == gst)
+        // Much later, or another app's window: both were used.
+        h.settleActivation(window: kurento, pid: code, now: 12)
+        h.record(window: kurento, display: 1)
+        expect(h.mru == [kurento, gst, chrome])
+        h = inChrome()
+        h.recordActivation(window: gst, display: 1, pid: code, now: 10)
+        h.settleActivation(window: 9, pid: 200, now: 10.1)
+        expect(h.mru == [gst, chrome, kurento])
+        // A window not used before leaves the list again; the display's last window returns.
+        h = FocusHistory()
+        h.record(window: chrome, display: 1)
+        h.recordActivation(window: gst, display: 1, pid: code, now: 10)
+        h.settleActivation(window: kurento, pid: code, now: 10.1)
+        expect(h.mru == [chrome] && h.lastByDisplay[1] == chrome)
+    }
+
+    func testPickedWindowWithNoKnownDisplayIsStillRecent() {
+        var h = FocusHistory()
+        h.record(window: 1, display: 1)
+        h.record(window: 2, display: nil)
+        expect(h.mru == [2, 1] && h.lastByDisplay == [1: 1])
+    }
+
     func testWindowForScreenFallbacks() {
         let a = cand(1, at(500, 500)), b = cand(2, at(1500, 500)), m = cand(3, at(1000, 1900))
         let wins: [UInt32: FocusCandidate] = [1: a, 2: b, 3: m]
@@ -205,6 +255,8 @@ extension FocusRegressionTests: Suite {
         ("testVisibleFraction", FocusRegressionTests.testVisibleFraction),
         ("testIsUsableAtMinVisibleBoundary", FocusRegressionTests.testIsUsableAtMinVisibleBoundary),
         ("testHistoryBehaviour", FocusRegressionTests.testHistoryBehaviour),
+        ("testAppComingForwardDoesNotCountItsOldWindow", FocusRegressionTests.testAppComingForwardDoesNotCountItsOldWindow),
+        ("testPickedWindowWithNoKnownDisplayIsStillRecent", FocusRegressionTests.testPickedWindowWithNoKnownDisplayIsStillRecent),
         ("testWindowForScreenFallbacks", FocusRegressionTests.testWindowForScreenFallbacks),
         ("testDirectionalTiesAndCone", FocusRegressionTests.testDirectionalTiesAndCone),
     ] }

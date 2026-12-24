@@ -398,7 +398,9 @@ extension WorkspaceState {
         // Kept for when that display returns (this boot): its windows go back to their workspaces.
         for uuid in Set(out.map(\.entry.scr)) {
             let mine = out.filter { $0.entry.scr == uuid && !$0.entry.isAsleep }
-            var snap = DisplaySnapshot(active: activeWorkspace(uuid), previous: previous?[uuid])
+            // Already remembered when it was unplugged (these are windows that couldn't be moved
+            // then): added to that, not in its place, or its other windows wouldn't return.
+            var snap = snapshots?[uuid] ?? DisplaySnapshot(active: activeWorkspace(uuid), previous: previous?[uuid])
             for (id, e) in mine { snap.entries[String(id)] = e }
             active.removeValue(forKey: uuid); previous?.removeValue(forKey: uuid)
             if !snap.entries.isEmpty { snapshots = (snapshots ?? [:]).merging([uuid: snap]) { $1 } }

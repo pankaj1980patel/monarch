@@ -146,6 +146,19 @@ struct DisplayUnplugTests {
         expect(plan.park.map(\.id) == [9] && l.hidden[9]?.scr == "GONE" && l.activeWorkspace("GONE") == 2)
     }
 
+    /// Lid closed as the display went: the moves failed, so the parked windows are entries on a
+    /// missing display again. Taking them must not lose what the unplug remembered.
+    func testRetryAfterAFailedUnplugKeepsTheSnapshot() {
+        let (start, c) = setup()
+        var s = start
+        s.unplug(["L"], shown: c, exists: { _ in true })
+        let before = s.snapshots?["L"]
+        s.hidden[2] = parked(5, "L")                                // its restore failed
+        _ = s.takeOnMissingDisplays(connected: ["R"])
+        expect(before != nil && s.snapshots?["L"]?.active == 3 && s.snapshots?["L"]?.previous == 2)
+        expect(s.snapshots?["L"]?.entries["1"] == before?.entries["1"] && s.snapshots?["L"]?.entries["2"]?.ws == 5)
+    }
+
     func testShownCacheTracksLatestDisplay() {
         let ds = [disp("L", 0), disp("R", 1000)]
         var c = ShownCache()
@@ -165,6 +178,7 @@ extension DisplayUnplugTests: Suite {
         ("testReplugDropsClosedWindows", DisplayUnplugTests.testReplugDropsClosedWindows),
         ("testResolutionChangeAndClassification", DisplayUnplugTests.testResolutionChangeAndClassification),
         ("testBootChangeDropsSnapshotsAndLaunchKeepsThem", DisplayUnplugTests.testBootChangeDropsSnapshotsAndLaunchKeepsThem),
+        ("testRetryAfterAFailedUnplugKeepsTheSnapshot", DisplayUnplugTests.testRetryAfterAFailedUnplugKeepsTheSnapshot),
         ("testShownCacheTracksLatestDisplay", DisplayUnplugTests.testShownCacheTracksLatestDisplay),
     ] }
 }

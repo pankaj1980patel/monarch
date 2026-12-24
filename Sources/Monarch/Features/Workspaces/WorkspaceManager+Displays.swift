@@ -68,6 +68,7 @@ extension WorkspaceManager {
             let seq = ops.begin(displays: [d.uuid], windows: restores.map(\.0) + plan.park.map(\.id))
             run(seq: seq, parks: plan.park.map(\.id), home: d, restores: restores) { [weak self] in self?.save() }
             save()
+            reparkShownLater()               // entries whose window couldn't be moved while it was gone
         }
         if change.isRearrangement {
             Log.notice(.displays, "display geometry changed: workspaces kept")
@@ -76,6 +77,13 @@ extension WorkspaceManager {
         save()
         // Anything macOS left stranded off screen meanwhile.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.rescueParkedOrphans() }
+    }
+
+    /// After wake or unlock: apps don't answer while the Mac goes to sleep, so windows of a
+    /// display unplugged just then (lid closed) couldn't be moved. Now they can.
+    func recheckAfterWake() {
+        guard isActive, displaysStable, restoreWork == nil else { return }   // else the display handling does it
+        rescueParkedOrphans()
     }
 
     /// Remembers where a window is showing (only while the displays are stable).

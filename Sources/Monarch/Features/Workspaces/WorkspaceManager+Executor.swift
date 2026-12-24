@@ -113,6 +113,9 @@ extension WorkspaceManager {
                 self.moves.restoreExpired(id, seq: seq)                      // it didn't move: not on its way
                 guard self.ops.isLatest(seq, for: id) else { continue }       // a newer operation decided since
                 guard let e = previous[id] else { continue }
+                // Its display is gone and macOS already put it on another one: it shows, so it
+                // isn't parked (the display's snapshot remembers its workspace).
+                if self.display(e.scr) == nil, let f = WindowList.frame(of: id), !self.isOffScreen(f) { continue }
                 if e.ws == self.state.activeWorkspace(e.scr) {
                     // Its workspace is the one showing: parked there, no switch would ever bring
                     // it back. Try once more shortly; if that fails too it's stranded, and

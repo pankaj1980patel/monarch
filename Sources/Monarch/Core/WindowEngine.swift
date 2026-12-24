@@ -82,6 +82,9 @@ final class WindowEngine {
     private var focusListeners: [(CGWindowID) -> Void] = []
     private var removeListeners: [(CGWindowID) -> Void] = []
     private var updateListeners: [(ManagedWindow) -> Void] = []
+    /// True while the focus listeners hear of an app coming forward: the window is the one that
+    /// app had focused before, and its real one may follow.
+    private(set) var isReportingActivation = false
     func onFocus(_ f: @escaping (CGWindowID) -> Void) { focusListeners.append(f) }
     func onRemove(_ f: @escaping (CGWindowID) -> Void) { removeListeners.append(f) }
     func onUpdate(_ f: @escaping (ManagedWindow) -> Void) { updateListeners.append(f) }
@@ -138,7 +141,11 @@ final class WindowEngine {
                 // dashboard from the tray) wasn't tracked at launch: track it now.
                 if regular, self.apps[pid] == nil, pid != self.ownPID { self.track(pid: pid, name: name) }
                 self.apps[pid]?.ensureSubscribed()        // it refused at launch: try again now it's in use
-                if let id = self.focusedWindow[pid] { self.focusListeners.forEach { $0(id) } }
+                if let id = self.focusedWindow[pid] {
+                    self.isReportingActivation = true
+                    self.focusListeners.forEach { $0(id) }
+                    self.isReportingActivation = false
+                }
             }
         })
         for (name, hidden) in [(NSWorkspace.didHideApplicationNotification, true), (NSWorkspace.didUnhideApplicationNotification, false)] {
