@@ -4,6 +4,17 @@ All notable changes to Monarch are listed here. Versions follow [semantic versio
 
 ## [Unreleased]
 
+### Fixed
+- ⌘Tab order after closing the lid with a monitor connected: apps don't answer while the Mac goes to sleep, so Monarch kept old positions for the monitor's windows and left them out of the recently used order (or showed them on a hidden workspace). Windows are read again after wake and unlock, and a window you pick always counts as recently used.
+- ⌘Tab order with several windows of one app: bringing an app forward by clicking one of its windows no longer counts the window it had focused before as just used.
+- A monitor unplugged as the Mac went to sleep gets all its windows and its workspace back when it returns, not only those that were on hidden workspaces.
+
+### Changed
+- The ⌘Tab panel, workspace HUD, snap preview and notices draw in sRGB, which needs fewer color conversions.
+- Less memory for screenshots: pixelating a region and sending a shot to Monarch OCR no longer make an extra full-size copy.
+- Less memory after App Exposé or the ⌘Tab panel closes: their windows' drawing surfaces are really released (8 MB for App Exposé on a 1920 × 1080 display).
+- Less work: opening ⌘Tab, the overview or App Exposé checks for closed windows without reading every window's details; parked pinned windows aren't looked up four times a second; software dimming alone wakes Monarch every 2 s instead of twice a second.
+
 ## [0.1.5] - 2026-12-23
 
 ### Changed

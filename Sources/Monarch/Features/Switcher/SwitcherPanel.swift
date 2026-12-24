@@ -47,6 +47,7 @@ final class SwitcherPanel {
     init() {
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.colorSpace = .sRGB        // the display's own needs more ColorSync tables (272 KB each) in Monarch
         panel.level = .popUpMenu
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -117,13 +118,20 @@ final class SwitcherPanel {
     /// Hides it and lets go of the drawn tiles: with many windows that bitmap is several MB
     /// (about 6 MB for a full-width row on a Retina screen). Shrinking the panel drops the view's
     /// backing store; the next `load` sizes it again and the tiles are redrawn.
+    /// Shrunk (invisible) before it's ordered out: once out, the old surface would stay.
     func hide() {
-        panel.orderOut(nil)
+        let shown = panel.isVisible
+        if shown { panel.alphaValue = 0 }
         view.clear()
         let tiny = NSRect(x: 0, y: 0, width: 1, height: 1)
-        panel.setFrame(tiny, display: false)
+        panel.setFrame(tiny, display: shown)
         glass.frame = tiny
         view.frame = tiny
+        guard shown else { return }                 // a quick tap never showed it
+        panel.displayIfNeeded()
+        CATransaction.flush()
+        panel.orderOut(nil)
+        panel.alphaValue = 1
     }
 
     /// Screen rect of the panel in AX coordinates is not needed: clicks arrive through the view.

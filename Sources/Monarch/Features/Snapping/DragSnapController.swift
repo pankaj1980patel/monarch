@@ -159,7 +159,7 @@ final class DragTracker: @unchecked Sendable {
     /// The window under the cursor of drag `seq`, and its frame, off the tap thread.
     private func resolve(at p: CGPoint, seq: Int) {
         resolveQueue.async { [self] in
-            guard let id = WindowList.topWindow(at: p), let f = WindowList.frame(of: id) else { return }
+            guard let (id, f) = WindowList.top(at: p) else { return }
             state.withLock { s in
                 guard s.seq == seq else { return }
                 let t = Target(id: id, frame: f)
@@ -225,6 +225,7 @@ private final class DragPreview {
 
     private func make() -> NSPanel {
         let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.colorSpace = .sRGB            // fewer ColorSync tables (see SwitcherPanel)
         p.level = .popUpMenu
         p.isOpaque = false
         p.backgroundColor = .clear

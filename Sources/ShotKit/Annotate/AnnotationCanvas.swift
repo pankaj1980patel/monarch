@@ -183,14 +183,13 @@ final class AnnotationCanvas: NSView, NSTextViewDelegate {
             if let after = doc.item(id) { invalidate(before.redrawBounds, after.redrawBounds) }
             return
         }
-        guard var d = draft else { return }
-        if d.kind == .pen {
-            guard Freehand.accepts(p, after: d.points.last) else { return }
-            d.points.append(p)
-            draft = d
-            invalidate(d.tailRedrawBounds(4))                       // only the newest segment changes
+        if draft?.kind == .pen {                                    // in place: a copy per point is O(n²)
+            guard Freehand.accepts(p, after: draft?.points.last) else { return }
+            draft?.points.append(p)
+            if let r = draft?.tailRedrawBounds(4) { invalidate(r) }  // only the newest segment changes
             return
         }
+        guard var d = draft else { return }
         let old = d.redrawBounds
         if let start = d.points.first {
             d.points = [start, event.modifierFlags.contains(.shift) ? AnnotationMath.constrain(d.kind, start: start, end: p) : p]

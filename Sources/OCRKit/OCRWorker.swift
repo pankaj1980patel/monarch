@@ -260,8 +260,10 @@ public enum OCRWorker {
             }
             return .failed("no answer in \(Int(timeout)) s")
         }
-        let request = requestHeader(model) + pixels
-        switch transfer(fd, send: request, deadline: deadline, isCancelled: isCancelled) {
+        // Two sends, so the picture (tens of MB) isn't copied to put the header in front.
+        var sent = transfer(fd, send: requestHeader(model), deadline: deadline, isCancelled: isCancelled)
+        if case .done = sent { sent = transfer(fd, send: pixels, deadline: deadline, isCancelled: isCancelled) }
+        switch sent {
         case .done: break
         case .cancelled: return .cancelled
         case .timedOut: return timedOut()

@@ -39,8 +39,8 @@ final class TitleBarMenu: NSObject {
         let cocoa = NSEvent.mouseLocation
         guard let top = NSScreen.screens.first?.frame.maxY else { return }
         let p = CGPoint(x: cocoa.x, y: top - cocoa.y)                       // AX: global, top-left
-        guard let id = WindowList.topWindow(at: p), let w = engine.windows[id], let app = engine.apps[w.pid],
-              let f = WindowList.frame(of: id), p.y - f.minY < Self.titleBarHeight else { return }
+        guard let (id, f) = WindowList.top(at: p), let w = engine.windows[id], let app = engine.apps[w.pid],
+              p.y - f.minY < Self.titleBarHeight else { return }
         let roles = Self.titleBarRoles
         // Asking the app what's under the cursor can be slow: on its own queue.
         app.queue.async { @Sendable in

@@ -30,11 +30,11 @@ extension WorkspaceManager {
 
     func syncPins() { overlays.set(isActive ? state.pinned : []) }
 
-    /// A pinned window shows where it belongs: on screen, not parked (its workspace left),
-    /// minimized, of a hidden app or in full screen.
-    func pinShowing(_ id: CGWindowID, frame f: CGRect) -> Bool {
-        guard isActive, let w = engine.windows[id], !state.isParked(id), !moves.isParking(id), !isAsleep(w), !w.isFullScreen
-        else { return false }
-        return !isOffScreen(f)
+    /// A pinned window's frame when it shows where it belongs: on screen, not parked (its workspace left),
+    /// minimized, of a hidden app or in full screen. The window server is asked last.
+    func pinFrame(_ id: CGWindowID) -> CGRect? {
+        guard isActive, let w = engine.windows[id], !state.isParked(id), !moves.isParking(id), !isAsleep(w), !w.isFullScreen,
+              let f = WindowList.frame(of: id), !isOffScreen(f) else { return nil }
+        return f
     }
 }

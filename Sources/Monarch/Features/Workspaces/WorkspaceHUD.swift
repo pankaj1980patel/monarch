@@ -93,6 +93,7 @@ final class WorkspaceHUD {
     private func make() -> NSPanel {
         let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: Self.height),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.colorSpace = .sRGB            // fewer ColorSync tables (see SwitcherPanel)
         p.level = .statusBar
         p.isOpaque = false
         p.backgroundColor = .clear

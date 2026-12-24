@@ -355,7 +355,7 @@ final class WorkspaceManager {
     /// The live copies that keep pinned windows above the others (see `PinOverlays`).
     lazy var overlays: PinOverlays = {
         let o = PinOverlays(engine: engine)
-        o.isShowing = { [unowned self] id, f in pinShowing(id, frame: f) }
+        o.showingFrame = { [unowned self] id in pinFrame(id) }
         o.onClick = { [unowned self] id in focus?(id, Metric.pinCopyFocused, PerformanceMonitor.now()) }
         o.onMenu = { [unowned self] id, p in pinMenu?(id, p) }
         return o

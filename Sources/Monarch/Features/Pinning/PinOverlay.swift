@@ -25,7 +25,7 @@ final class PinOverlays {
     private var permitted = WindowPreviews.allowed
     /// The window, at this frame (AX, top-left), is showing where it belongs: not parked,
     /// minimized, hidden or off screen.
-    var isShowing: (CGWindowID, CGRect) -> Bool = { _, _ in false }
+    var showingFrame: (CGWindowID) -> CGRect? = { _ in nil }
     /// The copy was clicked, or the mouse rested on it: bring the real window forward.
     var onClick: ((CGWindowID) -> Void)?
     /// The copy was right-clicked (screen point, Cocoa coordinates): the pin menu.
@@ -85,7 +85,7 @@ final class PinOverlays {
             var frame: CGRect?
             // The window server is asked last, only if everything cheaper says the copy could show.
             let show = PinVisibility.decide(permitted: permitted, ownerIsFront: o.pid == front, held: o.isHeld,
-                                            windowShowing: { frame = WindowList.frame(of: id); return frame.map { isShowing(id, $0) } ?? false }())
+                                            windowShowing: { frame = showingFrame(id); return frame != nil }())
             if show, let frame { o.show(over: frame) } else { o.hide() }
         }
     }

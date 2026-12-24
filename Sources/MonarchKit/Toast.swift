@@ -48,6 +48,7 @@ public final class Toast {
     private func makePanel() -> NSPanel {
         let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: true)
+        p.colorSpace = .sRGB            // fewer ColorSync tables (see SwitcherPanel)
         // Above the overlays (.popUpMenu: overview, App Exposé, switcher), so a notice about
         // what just happened ("Finder has no windows") isn't hidden behind them.
         p.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)

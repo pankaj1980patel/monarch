@@ -229,21 +229,20 @@ public final class BrightnessController {
         Log.info(.displays, "brightness: reapplied after \(reason)")
     }
 
+    private var following: Bool { state.auto && autoSource != nil }
     private var needsTick: Bool {
-        (state.auto && autoSource != nil) || screens.contains { $0.method == .software && $0.level < 1 }
+        following || screens.contains { $0.method == .software && $0.level < 1 }
     }
 
     private func updateTimer() {
-        if needsTick {
-            guard timer == nil else { return }
-            let t = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
-            t.tolerance = 0.1
-            RunLoop.main.add(t, forMode: .common)       // keeps following while the menu is open
-            timer = t
-        } else {
-            timer?.invalidate()
-            timer = nil
-        }
+        guard needsTick else { timer?.invalidate(); timer = nil; return }
+        let interval = following ? 0.5 : 2              // only dimmed: the tables are checked every 2 s
+        guard timer?.timeInterval != interval else { return }
+        timer?.invalidate()
+        let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
+        t.tolerance = interval / 5
+        RunLoop.main.add(t, forMode: .common)           // keeps following while the menu is open
+        timer = t
     }
 
     private var tickCount = 0
@@ -255,7 +254,7 @@ public final class BrightnessController {
             followSource(v, force: false)
         }
         // Every 2 s: did macOS (or another app) replace a table Monarch dimmed?
-        if tickCount % 4 == 0 {
+        if !following || tickCount % 4 == 0 {
             for s in screens where s.method == .software && s.level < 1 && gamma.wasReplaced(s.id) {
                 Log.info(.displays, "brightness: \(s.name)'s colors were reset: dimming again")
                 apply(s)

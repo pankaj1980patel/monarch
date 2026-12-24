@@ -58,7 +58,8 @@ final class AppExposeController {
     private static let closedBudget = 32 * 1024 * 1024
     /// What a refresh would change (ids, minimized / hidden, rounded sizes). A title alone
     /// changing only redraws, later and coalesced, so a busy terminal doesn't rebuild it.
-    private var shape: [String] = []
+    private struct Shape: Equatable { let id: CGWindowID; let minimized, hidden: Bool; let w, h: Int }
+    private var shape: [Shape] = []
     /// What's typed: only windows whose title or place match show.
     private var field = SearchField()
 
@@ -77,7 +78,7 @@ final class AppExposeController {
         // While open, the app's windows changing (closed, minimized, renamed, a new one) shows.
         engine.onUpdate { [unowned self] w in
             guard isOpen, w.pid == pid else { return }
-            scheduleRefresh(soon: currentShape() != shape)
+            scheduleRefresh(soon: currentShape(windows(of: pid)) != shape)
         }
         engine.onRemove { [unowned self] id in
             pictures[id] = nil
@@ -211,13 +212,14 @@ final class AppExposeController {
     private func load(_ ids: [CGWindowID], keep: CGWindowID?, retake: Bool = false, done: (@MainActor () -> Void)? = nil) {
         guard let d = display else { return }
         let screens = displays.displays
-        items = ids.map { item(for: $0, screens: screens) }
+        let bundleID = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier      // one app: looked up once
+        items = ids.map { item(for: $0, bundleID: bundleID, screens: screens) }
         if !field.isEmpty {
             let query = field.query
             items = items.filter { AppExposeModel.matches(query, [$0.heading, $0.detail ?? "", $0.place]) }
         }
         layout = AppExposeModel.layout(aspects: items.map { AppExposeModel.aspect($0.rect?.size) }, size: d.frame.size)
-        shape = currentShape()
+        shape = currentShape(ids)
         if retake {
             failed = []
             captureTask?.cancel()          // the pictures about to be taken replace whatever is still in flight
@@ -296,12 +298,12 @@ final class AppExposeController {
     }
 
     /// The app's windows as a refresh sees them, without titles.
-    private func currentShape() -> [String] {
+    private func currentShape(_ ids: [CGWindowID]) -> [Shape] {
         let hidden = engine.hiddenPIDs.contains(pid)
-        return windows(of: pid).map { id in
+        return ids.map { id in
             let w = engine.windows[id]
-            let size = w.map { "\(Int($0.frame.width / 16))x\(Int($0.frame.height / 16))" } ?? "-"
-            return "\(id) \(w?.isMinimized == true) \(hidden) \(size)"
+            return Shape(id: id, minimized: w?.isMinimized == true, hidden: hidden,
+                         w: w.map { Int($0.frame.width / 16) } ?? -1, h: w.map { Int($0.frame.height / 16) } ?? -1)
         }
     }
 
@@ -339,25 +341,30 @@ final class AppExposeController {
 
     /// Every window of `ids` gets a card big enough to see on `d`.
     private func fits(_ ids: [CGWindowID], on d: Display, screens: [Display]) -> Bool {
-        let aspects = ids.map { AppExposeModel.aspect(item(for: $0, screens: screens).rect?.size) }
+        let aspects = ids.map { AppExposeModel.aspect(spot(of: $0, screens: screens).rect?.size) }
         return AppExposeModel.layout(aspects: aspects, size: d.frame.size).tiles.count == ids.count
     }
 
-    private func item(for id: CGWindowID, screens: [Display]) -> AppExposeItem {
+    /// The window's home display, and where it sits on it (relative to the display's frame).
+    private func spot(of id: CGWindowID, screens: [Display]) -> (home: Display?, rect: CGRect?) {
         let w = engine.windows[id]
         let state = workspaces.state
         let parked = state.parked(id)
         let origin = w?.isMinimized == true ? state.minimizedOrigin(id) : nil
         let home = WindowHome.display(origin: origin, parked: parked, frame: w?.frame, in: screens)
-        // Where the window sits on its display (relative to the display's frame).
-        let rect: CGRect? = {
-            guard let d = home else { return nil }
-            if let p = parked, !p.isAsleep {
-                return CGRect(x: p.x + d.visibleFrame.minX - d.frame.minX, y: p.y + d.visibleFrame.minY - d.frame.minY,
-                              width: p.w, height: p.h)
-            }
-            return w.map { $0.frame.offsetBy(dx: -d.frame.minX, dy: -d.frame.minY) }
-        }()
+        guard let d = home else { return (nil, nil) }
+        if let p = parked, !p.isAsleep {
+            return (d, CGRect(x: p.x + d.visibleFrame.minX - d.frame.minX, y: p.y + d.visibleFrame.minY - d.frame.minY,
+                              width: p.w, height: p.h))
+        }
+        return (d, w.map { $0.frame.offsetBy(dx: -d.frame.minX, dy: -d.frame.minY) })
+    }
+
+    private func item(for id: CGWindowID, bundleID: String?, screens: [Display]) -> AppExposeItem {
+        let w = engine.windows[id]
+        let state = workspaces.state
+        let parked = state.parked(id)
+        let (home, rect) = spot(of: id, screens: screens)
         let many = screens.count > 1
         let on = many ? home.map { "  ·  " + $0.name } ?? "" : ""
         func ws(_ n: Int) -> String { "Workspace \(n)" + (workspaces.names[n].map { " " + $0 } ?? "") }
@@ -377,7 +384,7 @@ final class AppExposeController {
             return ws(n) + on
         }()
         let title = w?.title ?? ""
-        let lines = WindowLabel.lines(title, bundleID: NSRunningApplication(processIdentifier: w?.pid ?? 0)?.bundleIdentifier)
+        let lines = WindowLabel.lines(title, bundleID: bundleID)
         return AppExposeItem(id: id, heading: lines.heading.isEmpty ? (title.isEmpty ? "Untitled window" : title) : lines.heading,
                              detail: lines.detail, place: place, shown: shown, minimized: w?.isMinimized == true,
                              displaySize: home?.frame.size ?? .zero, rect: rect,

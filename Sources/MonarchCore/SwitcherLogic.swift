@@ -19,10 +19,8 @@ public enum SwitcherLogic {
     public static func order(focused: UInt32?, mru: [UInt32], zOrder: () -> [UInt32], others: [UInt32],
                              include: (UInt32) -> Bool) -> [UInt32] {
         var out: [UInt32] = []
-        var seen = Set<UInt32>()
         func add(_ id: UInt32) {
-            guard out.count < maxItems, !seen.contains(id), include(id) else { return }
-            seen.insert(id)
+            guard out.count < maxItems, !out.contains(id), include(id) else { return }   // at most 20: a scan beats a Set
             out.append(id)
         }
         if let focused { add(focused) }
@@ -38,6 +36,7 @@ public enum SwitcherLogic {
     /// Minimized windows go at the end of the list, most recently used first. They always get
     /// room (up to `maxMinimized`), so a full list of open windows can't hide them all.
     public static func appendingMinimized(_ list: [UInt32], minimized: [UInt32], mru: [UInt32]) -> [UInt32] {
+        if minimized.isEmpty && list.count <= maxItems { return list }
         let rank = Dictionary(mru.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
         let seen = Set(list)
         let mins = minimized.filter { !seen.contains($0) }

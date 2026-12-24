@@ -49,12 +49,17 @@ final class AppExposePanel {
     }
 
     /// Hides it and lets go of the drawn cards: a full-screen bitmap isn't kept while closed.
+    /// Shrunk (invisible) before it's ordered out: a window that is already out keeps its old
+    /// full-size surface, 8 MB on a 1920 × 1080 display.
     func hide() {
-        panel.orderOut(nil)
+        panel.alphaValue = 0
         view.clear()
         let tiny = NSRect(x: 0, y: 0, width: 1, height: 1)
-        panel.setFrame(tiny, display: false)
+        panel.setFrame(tiny, display: true)
         blur.frame = tiny
         view.frame = tiny
+        panel.displayIfNeeded()
+        CATransaction.flush()
+        panel.orderOut(nil)
     }
 }

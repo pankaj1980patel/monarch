@@ -48,17 +48,14 @@ enum AnnotationEffects {
         return EffectPatch(image: out, rect: CGRect(x: px.minX / scale, y: px.minY / scale, width: px.width / scale, height: px.height / scale))
     }
 
-    /// Average each block (a downscale), then show it back at full size without smoothing.
+    /// Average each block (a downscale), then the painter shows it back at full size without smoothing.
     private static func pixelate(_ source: CGImage, _ px: CGRect, block: CGFloat) -> CGImage? {
         guard let crop = source.cropping(to: px) else { return nil }
         let w = max(1, Int((px.width / block).rounded(.up))), h = max(1, Int((px.height / block).rounded(.up)))
         guard let small = bitmap(w, h) else { return nil }
         small.interpolationQuality = .medium
         small.draw(crop, in: CGRect(x: 0, y: 0, width: w, height: h))
-        guard let smallImage = small.makeImage(), let big = bitmap(Int(px.width), Int(px.height)) else { return nil }
-        big.interpolationQuality = .none
-        big.draw(smallImage, in: CGRect(x: 0, y: 0, width: px.width, height: px.height))
-        return big.makeImage()
+        return small.makeImage()
     }
 
     /// Only the region and the pixels the blur reaches into are filtered, not the whole picture.

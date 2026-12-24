@@ -124,22 +124,22 @@ public struct ScrollStitcher {
         let h = new.height, end = h - bottom
 
         // Unique rows of the new frame (blank and repeated rows can't anchor anything).
-        var seen: [UInt64: Int] = [:]
-        seen.reserveCapacity(end - top)
-        for r in top..<end { seen[new.hashes[r], default: 0] += 1 }
-        var oldRows: [UInt64: [Int]] = [:]
-        oldRows.reserveCapacity(end - top)
+        // `new`: how often a hash is in the new frame; `old`: up to 4 rows of the old one with it.
+        struct Anchor { var old = SIMD4<Int32>(); var kept: Int32 = 0; var new: Int32 = 0 }
+        var table = [UInt64: Anchor](minimumCapacity: end - top)
+        for r in top..<end { table[new.hashes[r], default: Anchor()].new += 1 }
         for r in top..<end {
-            let key = old.hashes[r]
-            if seen[key] == 1, oldRows[key]?.count ?? 0 < 4 { oldRows[key, default: []].append(r) }
+            guard let i = table.index(forKey: old.hashes[r]) else { continue }
+            let k = Int(table.values[i].kept)
+            if table.values[i].new == 1, k < 4 { table.values[i].old[k] = Int32(r); table.values[i].kept += 1 }
         }
-        let anchors = (top..<end).filter { seen[new.hashes[$0]] == 1 && oldRows[new.hashes[$0]] != nil }
+        let anchors = (top..<end).filter { let a = table[new.hashes[$0]]!; return a.new == 1 && a.kept > 0 }
         guard !anchors.isEmpty else { return nil }
         let step = max(1, anchors.count / 24)
         var votes: [Int: Int] = [:]
         for i in stride(from: 0, to: anchors.count, by: step) {
-            let r = anchors[i]
-            for p in oldRows[new.hashes[r]] ?? [] { votes[p - r, default: 0] += 1 }
+            let r = anchors[i], a = table[new.hashes[r]]!
+            for k in 0..<Int(a.kept) { votes[Int(a.old[k]) - r, default: 0] += 1 }
         }
 
         var best: (d: Int, score: Int)?

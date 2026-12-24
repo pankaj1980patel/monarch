@@ -2,6 +2,11 @@ import CoreGraphics
 import Foundation
 import MonarchKit
 
+/// Window IDs only: the array holds the raw IDs, not CFNumbers. Public C API that Swift marks
+/// unavailable, so it's bound by name.
+@_silgen_name("CGWindowListCreate")
+private func _CGWindowListCreate(_ option: UInt32, _ relativeTo: CGWindowID) -> Unmanaged<CFArray>?
+
 /// The window server's window list, read straight from the CFArray / CFDictionary it returns:
 /// only the two or three keys needed per window, nothing converted to Swift dictionaries
 /// (bridging every window's info dictionary was the expensive part).
@@ -61,7 +66,10 @@ enum WindowList {
     }
 
     /// The front-most normal window containing `p` (global, top-left coordinates).
-    static func topWindow(at p: CGPoint) -> UInt32? {
+    static func topWindow(at p: CGPoint) -> UInt32? { top(at: p)?.id }
+
+    /// The same, with its frame.
+    static func top(at p: CGPoint) -> (id: UInt32, frame: CGRect)? {
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) else { return nil }
         for i in 0..<CFArrayGetCount(list) {
             let d = dict(list, i)
@@ -69,17 +77,17 @@ enum WindowList {
                   CFGetTypeID(b) == CFDictionaryGetTypeID(),
                   let r = CGRect(dictionaryRepresentation: unsafeDowncast(b, to: CFDictionary.self)), r.contains(p),
                   let id = int(d, kCGWindowNumber) else { continue }
-            return UInt32(truncatingIfNeeded: id)
+            return (UInt32(truncatingIfNeeded: id), r)
         }
         return nil
     }
 
     /// Every window that exists, on screen or not.
     static func existingIDs() -> Set<UInt32> {
-        guard let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) else { return [] }
+        guard let list = _CGWindowListCreate(CGWindowListOption.optionAll.rawValue, kCGNullWindowID)?.takeRetainedValue() else { return [] }
         let n = CFArrayGetCount(list)
         var out = Set<UInt32>(minimumCapacity: n)
-        for i in 0..<n { if let id = int(dict(list, i), kCGWindowNumber) { out.insert(UInt32(truncatingIfNeeded: id)) } }
+        for i in 0..<n { out.insert(UInt32(truncatingIfNeeded: UInt(bitPattern: CFArrayGetValueAtIndex(list, i)))) }
         return out
     }
 

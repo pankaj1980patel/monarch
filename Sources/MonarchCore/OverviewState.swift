@@ -29,7 +29,8 @@ public struct OverviewState: Sendable {
     public var stripPage = 0
     /// How far each card's window list is scrolled, by display and workspace, while the
     /// overview is open. 0 = from its first window.
-    private var scroll: [String: Int] = [:]
+    private struct ScrollKey: Hashable { let uuid: String; let workspace: Int }
+    private var scroll: [ScrollKey: Int] = [:]
 
     public init() {}
 
@@ -43,7 +44,7 @@ public struct OverviewState: Sendable {
 
     // MARK: Scrolling a card's list
 
-    private func scrollKey(_ si: Int, _ ci: Int) -> String { "\(screens[si].uuid)#\(screens[si].cards[ci].workspace)" }
+    private func scrollKey(_ si: Int, _ ci: Int) -> ScrollKey { ScrollKey(uuid: screens[si].uuid, workspace: screens[si].cards[ci].workspace) }
 
     /// How far card `ci` of screen `si` is scrolled, kept within its windows.
     public func offset(_ si: Int, _ ci: Int) -> Int {

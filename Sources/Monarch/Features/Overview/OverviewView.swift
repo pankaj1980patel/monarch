@@ -4,7 +4,12 @@ import MonarchKit
 
 /// What one display's overview draws.
 struct OverviewContent {
-    struct Row { let id: CGWindowID; let appName: String; let title: String; let icon: NSImage? }
+    struct Row: Hashable {
+        let id: CGWindowID; let appName: String; let title: String; let icon: NSImage?
+        // Same row, same picture: the icon doesn't make a drawn card stale.
+        static func == (a: Row, b: Row) -> Bool { a.id == b.id && a.appName == b.appName && a.title == b.title }
+        func hash(into h: inout Hasher) { h.combine(id); h.combine(appName); h.combine(title) }
+    }
     struct CardContent { let frame: CGRect; let card: OverviewModel.Card; let rows: [Row]; let more: Int
         /// Of the `more` windows not drawn, how many are above the rows (the list is scrolled).
         var above = 0
@@ -14,7 +19,7 @@ struct OverviewContent {
         var label = "" }
     struct SelectionMark: Equatable { let card: Int; let row: Int; let carrying: Bool }
     /// A window in the bottom strip and why it's on no card ("minimized", "app hidden", ...).
-    struct Other { let row: Row; let reason: String }
+    struct Other: Equatable { let row: Row; let reason: String }
     let name: String
     /// The search typed so far ("" = none).
     var query = ""
@@ -22,8 +27,6 @@ struct OverviewContent {
     let cards: [CardContent]
     let layout: OverviewModel.Layout
     let selection: SelectionMark?
-    /// Same version = same cards; only the selection or drop target can differ.
-    let version: Int
     /// The bottom strip (only on one display): the windows that fit, how many there are in all.
     var others: [Other] = []
     var othersTotal = 0
@@ -52,7 +55,8 @@ final class OverviewView: NSView {
     private let ring = CAShapeLayer()
     /// The bottom strip of windows on no card: one layer, its whole content in one image.
     private let strip = CALayer()
-    private var stripKey: String?
+    private struct StripKey: Equatable { let size: CGSize; let scale: CGFloat; let total, page: Int; let others: [OverviewContent.Other] }
+    private var stripKey: StripKey?
     /// Rendered card images by content (pruned to the cards currently shown).
     private var images: [CardKey: CGImage] = [:]
     private var imageKeys: [CardKey?] = []
@@ -198,7 +202,7 @@ final class OverviewView: NSView {
             }
             strip.isHidden = false
             strip.frame = flip(l.strip)
-            let key = "\(Int(l.strip.width))|\(Int(l.strip.height))|\(scale)|\(c.othersTotal)|\(l.page)|" + c.others.map { "\($0.row.id)\u{1}\($0.row.appName)\u{1}\($0.row.title)\u{1}\($0.reason)" }.joined(separator: "\u{2}")
+            let key = StripKey(size: l.strip.size, scale: scale, total: c.othersTotal, page: l.page, others: c.others)
             if key != stripKey {
                 strip.contents = Self.renderStrip(c.others, total: c.othersTotal, layout: l, scale: scale)
                 strip.contentsScale = scale
@@ -254,14 +258,14 @@ final class OverviewView: NSView {
     struct CardKey: Hashable {
         let w: Int, h: Int, scale: Int
         let workspace: Int, isPlus: Bool, isActive: Bool, count: Int, more: Int, above: Int
-        let rows: [String]
+        let rows: [OverviewContent.Row]
         let label: String
         let rowsTop: Int, rowHeight: Int
         init(_ c: OverviewContent.CardContent, layout: OverviewModel.Layout, scale: CGFloat) {
             w = Int(c.frame.width); h = Int(c.frame.height); self.scale = Int(scale * 100)
             workspace = c.card.workspace; isPlus = c.card.isPlus; isActive = c.card.isActive
             count = c.card.windows.count; more = c.more; above = c.above; label = c.label
-            rows = c.rows.map { "\($0.id)\u{1}\($0.appName)\u{1}\($0.title)" }
+            rows = c.rows
             rowsTop = Int(layout.rowsTop); rowHeight = Int(layout.rowHeight)
         }
     }

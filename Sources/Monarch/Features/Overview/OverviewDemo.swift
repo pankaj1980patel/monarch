@@ -42,8 +42,7 @@ enum OverviewDemo {
                              more: card.windows.count - shown.count, isDropTarget: false)
             },
             layout: layout,
-            selection: .init(card: 0, row: 1, carrying: false),
-            version: 0)
+            selection: .init(card: 0, row: 1, carrying: false))
         guard let image = OverviewView.demoImage(content, size: size, scale: 2) else { return false }
         let rep = NSBitmapImageRep(cgImage: image)
         guard let png = rep.representation(using: .png, properties: [:]) else { return false }

@@ -71,7 +71,6 @@ final class OverviewController {
     private var bundleIDs: [pid_t: String] = [:]
     /// Bumped whenever the cards themselves change (rebuild); selection-only updates keep it,
     /// so panels redraw just the selection instead of the whole screen.
-    private var contentVersion = 0
     /// A three-finger swipe is driving the overview (nil otherwise). `opening`: it started closed.
     private var interaction: (opening: Bool, progress: Double)?
     var isInteracting: Bool { interaction != nil }
@@ -330,7 +329,6 @@ final class OverviewController {
         for (id, p) in panels where !ids.contains(id) { p.hide(); panels.removeValue(forKey: id) }
         screens = built
         state.load(model)
-        contentVersion &+= 1
 
         if let keep = keepWindow, let sel = state.find(keep) { state.selection = sel; keepWindow = nil }
         else if policy == .initial || !state.isValid(state.selection) { state.selection = defaultSelection() }
@@ -396,7 +394,7 @@ final class OverviewController {
             sel = .init(card: state.selection.card, row: state.selection.row, carrying: carrying)
         }
         var content = OverviewContent(name: s.display.name, query: field.query, querySelected: field.selected, cards: cards,
-                                      layout: s.layout, selection: sel, version: contentVersion)
+                                      layout: s.layout, selection: sel)
         if i == othersScreen, let l = othersLayout() {
             content.othersLayout = l
             content.othersTotal = others.count

@@ -80,7 +80,6 @@ final class OverviewPanel {
 
     func makeKey() { panel.makeKey(); panel.makeFirstResponder(view) }
     /// This display's panel has the keyboard.
-    var isKey: Bool { panel.isKeyWindow }
     /// True if `window` is this display's panel (the one a key event came from).
     func owns(_ window: NSWindow?) -> Bool { window === panel }
     func hide() { generation += 1; resetTransform(); panel.orderOut(nil); view.purge() }

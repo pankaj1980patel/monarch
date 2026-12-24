@@ -77,27 +77,17 @@ public enum TextRecognitionChild {
     }
 
     public static func readPixels(from handle: FileHandle) -> CGImage? {
-        guard let head = read(handle, count: 16) else { return nil }
+        guard let head = UnixSocket.read(handle.fileDescriptor, count: 16) else { return nil }
         let (w, h, row, m) = head.withUnsafeBytes { r in
             (Int(r.load(fromByteOffset: 0, as: UInt32.self)), Int(r.load(fromByteOffset: 4, as: UInt32.self)),
              Int(r.load(fromByteOffset: 8, as: UInt32.self)), r.load(fromByteOffset: 12, as: UInt32.self))
         }
         guard m == magic, w > 0, h > 0, w <= maxSide, h <= maxSide, row >= w * 4, row <= w * 4 + 64,
-              let body = read(handle, count: row * h),
+              let body = UnixSocket.read(handle.fileDescriptor, count: row * h),
               let space = CGColorSpace(name: CGColorSpace.sRGB),
               let provider = CGDataProvider(data: body as CFData) else { return nil }
         return CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: row, space: space,
                        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
-    }
-
-    /// Exactly `count` bytes, or nil at an early end.
-    private static func read(_ handle: FileHandle, count: Int) -> Data? {
-        var out = Data(capacity: count)
-        while out.count < count {
-            guard let chunk = try? handle.read(upToCount: count - out.count), !chunk.isEmpty else { return nil }
-            out.append(chunk)
-        }
-        return out
     }
 }
