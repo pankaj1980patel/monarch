@@ -4,6 +4,8 @@ All notable changes to Monarch are listed here. Versions follow [semantic versio
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-24
+
 ### Fixed
 - ⌘Tab order after closing the lid with a monitor connected: apps don't answer while the Mac goes to sleep, so Monarch kept old positions for the monitor's windows and left them out of the recently used order (or showed them on a hidden workspace). Windows are read again after wake and unlock, and a window you pick always counts as recently used.
 - ⌘Tab order with several windows of one app: bringing an app forward by clicking one of its windows no longer counts the window it had focused before as just used.
@@ -128,7 +130,8 @@ First release.
 - Trackpad gestures: four-finger workspace switching, three-finger overview and App Exposé, resting thumb rejection, scroll blocking during swipes.
 - Shortcut sheet, gesture status, `config.json` checked before it's applied, Launch at Login with crash restart.
 
-[Unreleased]: https://github.com/pankaj1980patel/monarch/compare/v0.1.5...HEAD
+[Unreleased]: https://github.com/pankaj1980patel/monarch/compare/v0.1.6...HEAD
+[0.1.6]: https://github.com/pankaj1980patel/monarch/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/pankaj1980patel/monarch/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/pankaj1980patel/monarch/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/pankaj1980patel/monarch/compare/v0.1.2...v0.1.3

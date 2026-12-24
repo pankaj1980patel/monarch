@@ -122,7 +122,7 @@ brew untap pankaj1980patel/monarch
 
 ### Manual download
 
-**[Download the latest release](https://github.com/pankaj1980patel/monarch/releases/latest)** (current version: [Monarch 0.1.5](https://github.com/pankaj1980patel/monarch/releases/download/v0.1.5/Monarch-0.1.5.zip)).
+**[Download the latest release](https://github.com/pankaj1980patel/monarch/releases/latest)** (current version: [Monarch 0.1.6](https://github.com/pankaj1980patel/monarch/releases/download/v0.1.6/Monarch-0.1.6.zip)).
 
 **Requirements:** macOS 15 Sequoia or later on an Apple silicon Mac. The release zip is universal (Apple silicon and Intel).
 
